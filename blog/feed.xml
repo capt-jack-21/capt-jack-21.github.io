@@ -1,6 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
-<title>AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/</link><description>Problems solved, decisions made and notes from the bench.</description><language>en</language><lastBuildDate>Wed, 10 Jun 2026 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/feed.xml" rel="self" type="application/rss+xml"/>
+<title>AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/</link><description>Problems solved, decisions made and notes from the bench.</description><language>en</language><lastBuildDate>Wed, 14 Oct 2026 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/feed.xml" rel="self" type="application/rss+xml"/>
+<item><title>Write the evals before the prompt</title><link>https://capt-jack-21.github.io/blog/posts/write-the-evals-before-the-prompt/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/write-the-evals-before-the-prompt/</guid><pubDate>Wed, 14 Oct 2026 09:00:00 +0530</pubDate><description>Most agent projects start by polishing a prompt and test it later, if at all. Starting with a small set of graded test questions changes what you build and tells you when a change made things worse.</description><category>Agentic AI</category><category>agents</category><category>evals</category><category>testing</category><category>prompt engineering</category><category>LLM</category><content:encoded><![CDATA[<p>The usual way to build an agent: write a prompt, try a few questions by hand, tweak the wording, try again. It feels like progress. It is guessing, because nothing tells you whether the last change helped one question and broke three others.</p>
+<p><strong>Write the tests first.</strong> Twenty real questions with known good answers, before the first line of the prompt.</p>
+<h2 id="what-goes-in-the-first-twenty">What goes in the first twenty</h2>
+<ul>
+<li><strong>Questions people actually ask</strong>, in their words, typos included.</li>
+<li><strong>Questions where the data is missing</strong>, so the right answer is "I can't find that".</li>
+<li><strong>Questions that need two or three tool calls</strong>, to check the agent finishes the job.</li>
+<li><strong>Questions it must refuse</strong>, such as an action the user is not allowed to take.</li>
+</ul>
+<h2 id="grade-with-checks-not-opinions">Grade with checks, not opinions</h2>
+<p>Most answers can be checked by code:</p>
+<ul>
+<li>Does every number in the answer appear in a tool result?</li>
+<li>Did the agent call the tools it needed, and none it should not?</li>
+<li>Did a "not found" from a tool become "not found" in the answer?</li>
+</ul>
+<p>Use a second model as a judge only for what code cannot check, such as whether the answer is clear, and give it a short, specific rubric.</p>
+<h2 id="run-them-on-every-change">Run them on every change</h2>
+<p>A prompt edit, a new tool, a model upgrade: run the set and compare the score with the last run. A drop tells you what broke before a user does.</p>
+<h2 id="what-changes-when-you-start-here">What changes when you start here</h2>
+<p>You find out early which questions the tools cannot answer, so you fix the tools instead of the wording. And when someone asks "is the agent good enough?", you have a number instead of an impression.</p>]]></content:encoded></item>
 <item><title>PumpSentinel: an ESP32 that watches a pump and raises its own work order</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-esp32-pump-health-monitor/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-esp32-pump-health-monitor/</guid><pubDate>Wed, 10 Jun 2026 09:00:00 +0530</pubDate><description>A pump&#x27;s motor current tells you when it is sick. An ESP32-S3 learns what normal looks like, names the fault, and opens a maintenance job without the cloud or an engineer.</description><category>Robotics / Embedded</category><category>ESP32-S3</category><category>Isolation Forest</category><category>ESP-NOW</category><category>LVGL</category><category>edge AI</category><category>condition monitoring</category><content:encoded><![CDATA[<p>A pump rarely fails without warning. Before it goes, the motor works harder or differently, and you can see that in the electric current it draws. PumpSentinel is my bench build that listens to that current, decides whether the pump looks healthy, and, if it does not, asks for a maintenance job to be created. It runs on an ESP32-S3.</p>
 <h2 id="listen-to-the-motor-not-the-pump">Listen to the motor, not the pump</h2>
 <p>One clamp-on current sensor goes around the supply line. Nothing is cut and nothing goes inside the pump. The idea is simple: the load tells the story. A pump running dry, one swallowing mud and one with a locked rotor each change how much current the motor draws.</p>
@@ -248,6 +269,78 @@
 </ul>
 <h2 id="why-it-matters">Why it matters</h2>
 <p>A wrong answer from an agent costs more than no answer, because people act on it. Making every tool report what it could not do takes an afternoon. It removes a whole class of confident wrong answers before anyone has to write a clever prompt.</p>]]></content:encoded></item>
+<item><title>From BACnet points to Haystack tags: making a building searchable</title><link>https://capt-jack-21.github.io/blog/posts/from-bacnet-points-to-haystack-tags/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/from-bacnet-points-to-haystack-tags/</guid><pubDate>Tue, 21 May 2024 09:00:00 +0530</pubDate><description>A building can expose thousands of BACnet points with names only their installer understands. Haystack tags turn them into something software can search. Here is how the mapping works and where it goes wrong.</description><category>IIoT</category><category>BACnet</category><category>Project Haystack</category><category>Niagara</category><category>nHaystack</category><category>smart buildings</category><category>semantic tagging</category><content:encoded><![CDATA[<p>Connect to a building's controllers over BACnet and you get a long list of points. Each one has a type, a number and a name, and the name is whatever the installer typed years ago: <code>AHU1_ZT3</code>, <code>AH-01 Zn Tmp 3</code>, <code>L3_RM301_SPACE_TEMP</code>. Three buildings, three naming styles, often within one building.</p>
+<p>A person can usually guess what a name means. Software cannot. Ask <em>"show me every zone temperature served by air handler 1"</em> and there is nothing to search on.</p>
+<p><strong>The fix is to describe each point with tags, not to rename it.</strong> Project Haystack is the common way to do that.</p>
+<h2 id="what-bacnet-gives-you">What BACnet gives you</h2>
+<p>BACnet describes points as objects: analog inputs, analog values, binary outputs and so on. Each object has a present value, an object name, often a description and sometimes units. That tells you a value is a number in degrees. It does not tell you <em>which</em> air, in <em>which</em> zone, served by <em>which</em> equipment.</p>
+<h2 id="what-haystack-adds">What Haystack adds</h2>
+<p>Haystack describes things with small, standard tags. A zone temperature point might carry:</p>
+<pre><code>point sensor zone air temp
+unit: &quot;°C&quot;
+equipRef: @ahu-1
+siteRef: @hq
+his cur
+</code></pre>
+<p>Each tag answers one question:</p>
+<table>
+<thead>
+<tr>
+<th>Tag</th>
+<th>Answers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>point</code></td>
+<td>This is a data point, not equipment or a site</td>
+</tr>
+<tr>
+<td><code>sensor</code></td>
+<td>It measures something (as opposed to <code>cmd</code> or <code>sp</code>)</td>
+</tr>
+<tr>
+<td><code>zone air temp</code></td>
+<td>What it measures, and where</td>
+</tr>
+<tr>
+<td><code>equipRef</code>, <code>siteRef</code></td>
+<td>Which equipment and which site it belongs to</td>
+</tr>
+<tr>
+<td><code>his</code>, <code>cur</code></td>
+<td>It has history, and a live current value</td>
+</tr>
+</tbody>
+</table>
+<p>The equipment and site are records too, tagged <code>equip ahu</code> and <code>site</code>. The references link them into a tree: site, equipment, points.</p>
+<p>Now the question has an answer, as a Haystack filter:</p>
+<pre><code>point and zone and air and temp and equipRef-&gt;ahu
+</code></pre>
+<p>That query works the same way in every building that is tagged properly, whatever the installer called the points.</p>
+<h2 id="where-the-tags-come-from">Where the tags come from</h2>
+<p>On a Niagara supervisor, the nHaystack module exposes points over the Haystack API and lets you tag them inside Niagara. That keeps the BACnet integration where it already lives and puts the meaning on top.</p>
+<p>The tagging itself is the real work. Three approaches, usually mixed:</p>
+<ul>
+<li><strong>Rules on names.</strong> A rule that turns <code>ZT</code> or <code>Zn Tmp</code> into <code>zone air temp</code>. Fast, and good for the bulk of a site that follows one convention.</li>
+<li><strong>Templates per equipment type.</strong> Tag one air handler fully, then apply the same pattern to its siblings.</li>
+<li><strong>A person for the leftovers.</strong> There are always points no rule understands. Someone who knows the building has to look at them.</li>
+</ul>
+<h2 id="where-it-goes-wrong">Where it goes wrong</h2>
+<ul>
+<li><strong>Half-tagged points.</strong> A point tagged <code>temp</code> but not <code>zone</code> or <code>air</code> drops out of every precise query. Tagging less is worse than it looks.</li>
+<li><strong>Broken references.</strong> A point whose <code>equipRef</code> points to the wrong air handler gives confident, wrong answers. Check references, not just tags.</li>
+<li><strong>Units that do not match.</strong> One building in °F, the next in °C, and an analytics rule that assumes one of them.</li>
+<li><strong>Custom tags nobody else knows.</strong> Each one is fine on its own. Fifty of them and the model is no longer standard.</li>
+</ul>
+<h2 id="check-a-tagged-site-with-these-questions">Check a tagged site with these questions</h2>
+<ol>
+<li>Does every point have a <code>siteRef</code> and an <code>equipRef</code>?</li>
+<li>Does every point have a unit?</li>
+<li>Do the common queries return the count you expect, for example one zone temperature per zone?</li>
+<li>How many points carry no tags beyond <code>point</code>?</li>
+</ol>
+<p>A building that passes these four is ready for dashboards, fault rules and analytics that work the same way on the next site.</p>]]></content:encoded></item>
 <item><title>Where did my IoT data go? Tracking it without tracking everything</title><link>https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</guid><pubDate>Wed, 14 Feb 2024 09:00:00 +0530</pubDate><description>You cannot follow every message from a sensor to a database. You do not need to. Here is a simple way to know where data goes missing.</description><category>IIoT</category><category>observability</category><category>MQTT</category><category>TimescaleDB</category><category>OpenTelemetry</category><category>data lineage</category><content:encoded><![CDATA[<p>Think about a parcel. You can see each stop it passed through, so when it goes missing you know where to look.</p>
 <p>Data from a sensor makes a similar trip. It leaves the sensor, passes through a <strong>broker</strong> (the post office for messages), then splits in two: a <strong>live path</strong> that feeds dashboards, and a <strong>storage path</strong> that keeps history. Both end up in a database. When a number is missing on a screen, the question is always the same: <em>where did it go?</em></p>
 <p>You could follow every single message the way a courier tracks a parcel. With thousands of messages a second, that costs far too much, and the tracking itself slows down the system it is watching. The good news is that you do not need it.</p>
@@ -453,6 +546,35 @@ uint32_t next_boot_number(void)
 <li><strong>An erase resets the counter.</strong> The fallback above wipes NVS, and so does a full flash erase when you reflash. The counter drops back to 1, and the platform sees a boot number going backwards. Decide what that means on the platform side: I treat it as the start of a new life for the device, and log it, rather than throwing its messages away as stale.</li>
 </ul>
 <p>For what the platform does with these two numbers, see <a href="../out-of-order-events-and-the-digital-twin/">Out-of-order events quietly corrupt your digital twin</a>.</p>]]></content:encoded></item>
+<item><title>Modbus register maps: word order, scaling and the off-by-one</title><link>https://capt-jack-21.github.io/blog/posts/modbus-register-maps-word-order-scaling-and-the-off-by-one/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/modbus-register-maps-word-order-scaling-and-the-off-by-one/</guid><pubDate>Tue, 18 Apr 2023 09:00:00 +0530</pubDate><description>A Modbus meter returns plausible numbers that are wrong. Almost always the cause is one of four things in the register map. Here is how to spot each one.</description><category>IIoT</category><category>Modbus</category><category>energy meters</category><category>register maps</category><category>industrial protocols</category><category>data quality</category><content:encoded><![CDATA[<p>Modbus is simple: you ask a device for a block of 16-bit registers and it sends them back. The trouble is that the registers are just numbers. What they mean lives in a PDF register map, and every vendor writes theirs a little differently.</p>
+<p>When a meter reads 3.2 billion kW, or 23.4 where you expected 234, the protocol is fine. The map was read wrongly. These four cause most of it.</p>
+<h2 id="1-the-off-by-one">1. The off-by-one</h2>
+<p>Maps write holding registers as <code>40001</code>, <code>40002</code> and so on. On the wire, the first one is address <code>0</code>. Some maps use the 4xxxx style, some give the wire address, and some give a 1-based number without the 4. Read one register you know, such as a serial number or a fixed value, before trusting the rest.</p>
+<h2 id="2-holding-or-input-registers">2. Holding or input registers</h2>
+<p>Function code 03 reads holding registers. Function code 04 reads input registers. They are separate tables, so address 0 in one is not address 0 in the other. If the map lists <code>30001</code>, you need function code 04.</p>
+<h2 id="3-word-order-for-32-bit-values">3. Word order for 32-bit values</h2>
+<p>A 32-bit float or integer spans two registers, and vendors disagree about which comes first. Read the same value both ways and keep the one that makes sense:</p>
+<pre><code class="language-python">import struct
+
+def to_float(hi, lo, swap_words=False):
+    if swap_words:
+        hi, lo = lo, hi
+    return struct.unpack(&quot;&gt;f&quot;, struct.pack(&quot;&gt;HH&quot;, hi, lo))[0]
+
+regs = [0x4148, 0x0000]
+print(to_float(*regs))                    # 12.5
+print(to_float(*regs, swap_words=True))   # nonsense: wrong order
+</code></pre>
+<p>Once you know the order for one model, write it in the device profile, not in code comments.</p>
+<h2 id="4-scaling-and-sign">4. Scaling and sign</h2>
+<p>Many devices send integers with an implied factor: <code>234</code> meaning 23.4 V, or a separate register that holds the multiplier. Some values are signed, such as power flowing back to the grid, and read as huge positive numbers if treated as unsigned.</p>
+<h2 id="before-trusting-a-new-meter">Before trusting a new meter</h2>
+<ol>
+<li>Read a register whose value you already know.</li>
+<li>Check one 32-bit value both ways.</li>
+<li>Compare one reading with the meter's own display.</li>
+<li>Check that values that can go negative do.</li>
+</ol>]]></content:encoded></item>
 <item><title>AWS IoT Core provisioning, part 1: how a device gets its identity</title><link>https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity/</guid><pubDate>Wed, 22 Mar 2023 09:00:00 +0530</pubDate><description>Before a device can send a single reading to AWS IoT Core, it needs a certificate, a policy and a name. There are six ways to get there. This post maps them out and shows which one fits which kind of fleet.</description><category>IIoT</category><category>AWS IoT Core</category><category>provisioning</category><category>X.509</category><category>fleet provisioning</category><category>JITP</category><category>security</category><content:encoded><![CDATA[<p>A new device in a box knows nothing. It does not know which account it belongs to, what it is called, or what it is allowed to do. Before it can send its first reading to AWS IoT Core, three things have to exist:</p>
 <ul>
 <li><strong>A certificate</strong>, with a private key that only the device holds. This is how the device proves who it is.</li>

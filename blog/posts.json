@@ -1,5 +1,15 @@
 [
  {
+  "slug": "write-the-evals-before-the-prompt",
+  "title": "Write the evals before the prompt",
+  "theme": "ai",
+  "themeName": "Agentic AI",
+  "color": "#ffd400",
+  "type": "Opinion",
+  "mins": 1,
+  "placeholder": false
+ },
+ {
   "slug": "lab-notes-esp32-pump-health-monitor",
   "title": "PumpSentinel: an ESP32 that watches a pump and raises its own work order",
   "theme": "robotics",
@@ -40,6 +50,16 @@
   "placeholder": false
  },
  {
+  "slug": "from-bacnet-points-to-haystack-tags",
+  "title": "From BACnet points to Haystack tags: making a building searchable",
+  "theme": "iiot",
+  "themeName": "IIoT",
+  "color": "#ffd400",
+  "type": "Teardown",
+  "mins": 3,
+  "placeholder": false
+ },
+ {
   "slug": "where-did-my-iot-data-go",
   "title": "Where did my IoT data go? Tracking it without tracking everything",
   "theme": "iiot",
@@ -76,6 +96,16 @@
   "themeName": "Robotics / Embedded",
   "color": "#ffd400",
   "type": "Lab notes",
+  "mins": 2,
+  "placeholder": false
+ },
+ {
+  "slug": "modbus-register-maps-word-order-scaling-and-the-off-by-one",
+  "title": "Modbus register maps: word order, scaling and the off-by-one",
+  "theme": "iiot",
+  "themeName": "IIoT",
+  "color": "#ffd400",
+  "type": "Problem solved",
   "mins": 2,
   "placeholder": false
  },
