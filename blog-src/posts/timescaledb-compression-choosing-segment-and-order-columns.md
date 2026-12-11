@@ -1,6 +1,7 @@
 ---
 title: TimescaleDB compression: choosing the segment and order columns
 theme: arch
+section: timeseries
 type: teardown
 date: 2024-09-10
 summary: Compression is where TimescaleDB saves the most storage, and two settings decide how well it works. Here is how to pick them for sensor data, and how to check you picked well.

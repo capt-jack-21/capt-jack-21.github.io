@@ -1,6 +1,7 @@
 ---
 title: Decision record: keeping time-series in Postgres with TimescaleDB
 theme: arch
+section: timeseries
 type: decision
 date: 2025-06-18
 summary: Why I keep sensor history in the same Postgres database as everything else, using TimescaleDB, and when I would choose a separate time-series database instead.

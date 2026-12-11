@@ -1,6 +1,7 @@
 ---
 title: Late data and continuous aggregates in TimescaleDB
 theme: arch
+section: timeseries
 type: problem
 date: 2024-11-19
 summary: Your hourly rollup said one thing yesterday and the raw data says another today. Usually it is late data landing outside the refresh window. Here is how to measure it and size the window properly.

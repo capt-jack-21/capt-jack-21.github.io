@@ -360,6 +360,12 @@ SECTIONS = {
         "edge": "Edge and gateways",
         "data": "IoT data pipelines and high volume ingestion",
     },
+    "arch": {
+        "timeseries": "Time-series and databases",
+        "pipelines": "Data platforms and pipelines",
+        "saas": "Multi-tenant SaaS and security",
+        "cloud": "Cloud infrastructure and cost",
+    },
 }
 
 THEME_CLS = {k: ["t-y", "t-k", "t-w", "t-y"][i % 4] for i, k in enumerate(THEMES)}

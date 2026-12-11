@@ -1,6 +1,7 @@
 ---
 title: One policy that keeps tenants apart: Postgres row-level security
 theme: arch
+section: saas
 type: problem
 date: 2023-11-08
 summary: In a multi-tenant SaaS, one forgotten WHERE clause can show one customer another customer's data. Row-level security moves that check into the database, where nobody can forget it.

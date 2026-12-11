@@ -1,6 +1,7 @@
 ---
 title: Medallion layers for telemetry: running your data like a factory
 theme: arch
+section: pipelines
 type: teardown
 date: 2024-03-12
 summary: Bronze, silver and gold sound like marketing. For sensor data they work like a factory: goods in, a production line, and finished goods out. Here are the stations in each layer, step by step, worked through for a packaging line, an office building and a vehicle fleet.
