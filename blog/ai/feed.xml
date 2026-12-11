@@ -112,6 +112,30 @@
 <li>Was a value stale, or missing its unit?</li>
 <li>Does the evaluation set cover this kind of question?</li>
 </ol>]]></content:encoded></item>
+<item><title>Text-to-SQL on time-series: give the agent views, not tables</title><link>https://capt-jack-21.github.io/blog/posts/text-to-sql-on-time-series-give-the-agent-views-not-tables/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/text-to-sql-on-time-series-give-the-agent-views-not-tables/</guid><pubDate>Tue, 18 Mar 2025 09:00:00 +0530</pubDate><description>Pointing an AI agent at raw time-series tables gets you slow, wrong and sometimes dangerous queries. A few well-described views make its job small enough to get right.</description><category>Agentic AI</category><category>text-to-SQL</category><category>agents</category><category>TimescaleDB</category><category>PostgreSQL</category><category>guardrails</category><content:encoded><![CDATA[<p>Ask an agent <em>"what was the average supply temperature on floor 3 last week?"</em> and let it write SQL against your raw tables. It has to find the right table, join points to equipment to floors, guess which column holds the unit, and remember to bucket by time. Every step is a chance to be wrong, and a query that scans a year of raw readings can slow the database for everyone.</p>
+<p><strong>Give the agent a small set of views, each built for one kind of question, and nothing else.</strong></p>
+<h2 id="what-a-good-view-looks-like">What a good view looks like</h2>
+<pre><code class="language-sql">CREATE VIEW agent.point_hourly AS
+SELECT s.name AS site, e.name AS equipment, p.name AS point, p.unit,
+       h.bucket AS hour, h.avg_value, h.min_value, h.max_value
+FROM   readings_hourly h
+JOIN   points p    ON p.id = h.point_id
+JOIN   equipment e ON e.id = p.equipment_id
+JOIN   sites s     ON s.id = e.site_id;
+
+COMMENT ON VIEW agent.point_hourly IS
+  'Hourly average, min and max per point. Use for any question over more than a day.';
+</code></pre>
+<p>The joins are done once, by a person. Names and units come along for free. The hourly data comes from a rollup, so even a year-long question is cheap. The comment tells the agent when to use it.</p>
+<h2 id="the-rules-around-it">The rules around it</h2>
+<ul>
+<li><strong>A read-only role</strong> that can see the <code>agent</code> schema and nothing else.</li>
+<li><strong>A statement timeout and a row limit</strong>, so one bad query cannot hurt anyone.</li>
+<li><strong>Three to six views</strong>, not thirty. Fewer choices, fewer wrong choices.</li>
+<li><strong>Descriptions on every column</strong>, written for someone who has never seen the schema.</li>
+</ul>
+<h2 id="what-you-give-up">What you give up</h2>
+<p>Some questions will not fit the views. That is fine: the agent should say it cannot answer, and the question goes on the list for the next view. A growing list of unanswered questions is a better design input than an agent that guesses.</p>]]></content:encoded></item>
 <item><title>Teach your agent&#x27;s tools to say &quot;I don&#x27;t know&quot;</title><link>https://capt-jack-21.github.io/blog/posts/agent-tools-should-say-i-dont-know/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/agent-tools-should-say-i-dont-know/</guid><pubDate>Tue, 20 Aug 2024 09:00:00 +0530</pubDate><description>When a tool returns an empty list, an AI agent fills the gap with a guess. Tools that report what they could not find are the cheapest guardrail you can add.</description><category>Agentic AI</category><category>agents</category><category>tool use</category><category>Claude</category><category>grounding</category><category>evals</category><category>building automation</category><content:encoded><![CDATA[<p>An operator asks a building agent: <em>"Any alarms on AHU-3?"</em> The agent calls a tool, the tool returns an empty list, and the agent answers: <em>"No, AHU-3 has no active alarms."</em></p>
 <p>The answer sounds right. It is wrong. The point is named <code>AHU-03</code> in the system, so the tool found nothing to look at. An empty list meant <em>"I don't know"</em>, and the model read it as <em>"all clear"</em>.</p>
 <p><strong>The tool decides what is true. The model decides how to say it.</strong> So the tool has to be honest about what it could not find.</p>

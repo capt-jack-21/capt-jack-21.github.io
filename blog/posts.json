@@ -40,6 +40,26 @@
   "placeholder": false
  },
  {
+  "slug": "text-to-sql-on-time-series-give-the-agent-views-not-tables",
+  "title": "Text-to-SQL on time-series: give the agent views, not tables",
+  "theme": "ai",
+  "themeName": "Agentic AI",
+  "color": "#ffd400",
+  "type": "Decision record",
+  "mins": 2,
+  "placeholder": false
+ },
+ {
+  "slug": "timescaledb-compression-choosing-segment-and-order-columns",
+  "title": "TimescaleDB compression: choosing the segment and order columns",
+  "theme": "arch",
+  "themeName": "Software Architecture",
+  "color": "#ffd400",
+  "type": "Teardown",
+  "mins": 3,
+  "placeholder": false
+ },
+ {
   "slug": "agent-tools-should-say-i-dont-know",
   "title": "Teach your agent's tools to say \"I don't know\"",
   "theme": "ai",
@@ -67,6 +87,16 @@
   "color": "#ffd400",
   "type": "Teardown",
   "mins": 4,
+  "placeholder": false
+ },
+ {
+  "slug": "mqtt-shared-subscriptions-scaling-consumers-without-duplicates",
+  "title": "MQTT shared subscriptions: scaling consumers without duplicates",
+  "theme": "iiot",
+  "themeName": "IIoT",
+  "color": "#ffd400",
+  "type": "Problem solved",
+  "mins": 2,
   "placeholder": false
  },
  {

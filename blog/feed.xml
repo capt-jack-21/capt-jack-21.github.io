@@ -218,6 +218,81 @@
 </ul>
 <h2 id="when-i-would-choose-otherwise">When I would choose otherwise</h2>
 <p>If the platform only ever needs metrics with labels, nobody joins them to business data, and the write rate is far beyond what a tuned Postgres node handles, a dedicated time-series database is the simpler answer. For platforms where the value is in the joins, Postgres wins.</p>]]></content:encoded></item>
+<item><title>Text-to-SQL on time-series: give the agent views, not tables</title><link>https://capt-jack-21.github.io/blog/posts/text-to-sql-on-time-series-give-the-agent-views-not-tables/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/text-to-sql-on-time-series-give-the-agent-views-not-tables/</guid><pubDate>Tue, 18 Mar 2025 09:00:00 +0530</pubDate><description>Pointing an AI agent at raw time-series tables gets you slow, wrong and sometimes dangerous queries. A few well-described views make its job small enough to get right.</description><category>Agentic AI</category><category>text-to-SQL</category><category>agents</category><category>TimescaleDB</category><category>PostgreSQL</category><category>guardrails</category><content:encoded><![CDATA[<p>Ask an agent <em>"what was the average supply temperature on floor 3 last week?"</em> and let it write SQL against your raw tables. It has to find the right table, join points to equipment to floors, guess which column holds the unit, and remember to bucket by time. Every step is a chance to be wrong, and a query that scans a year of raw readings can slow the database for everyone.</p>
+<p><strong>Give the agent a small set of views, each built for one kind of question, and nothing else.</strong></p>
+<h2 id="what-a-good-view-looks-like">What a good view looks like</h2>
+<pre><code class="language-sql">CREATE VIEW agent.point_hourly AS
+SELECT s.name AS site, e.name AS equipment, p.name AS point, p.unit,
+       h.bucket AS hour, h.avg_value, h.min_value, h.max_value
+FROM   readings_hourly h
+JOIN   points p    ON p.id = h.point_id
+JOIN   equipment e ON e.id = p.equipment_id
+JOIN   sites s     ON s.id = e.site_id;
+
+COMMENT ON VIEW agent.point_hourly IS
+  'Hourly average, min and max per point. Use for any question over more than a day.';
+</code></pre>
+<p>The joins are done once, by a person. Names and units come along for free. The hourly data comes from a rollup, so even a year-long question is cheap. The comment tells the agent when to use it.</p>
+<h2 id="the-rules-around-it">The rules around it</h2>
+<ul>
+<li><strong>A read-only role</strong> that can see the <code>agent</code> schema and nothing else.</li>
+<li><strong>A statement timeout and a row limit</strong>, so one bad query cannot hurt anyone.</li>
+<li><strong>Three to six views</strong>, not thirty. Fewer choices, fewer wrong choices.</li>
+<li><strong>Descriptions on every column</strong>, written for someone who has never seen the schema.</li>
+</ul>
+<h2 id="what-you-give-up">What you give up</h2>
+<p>Some questions will not fit the views. That is fine: the agent should say it cannot answer, and the question goes on the list for the next view. A growing list of unanswered questions is a better design input than an agent that guesses.</p>]]></content:encoded></item>
+<item><title>TimescaleDB compression: choosing the segment and order columns</title><link>https://capt-jack-21.github.io/blog/posts/timescaledb-compression-choosing-segment-and-order-columns/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/timescaledb-compression-choosing-segment-and-order-columns/</guid><pubDate>Tue, 10 Sep 2024 09:00:00 +0530</pubDate><description>Compression is where TimescaleDB saves the most storage, and two settings decide how well it works. Here is how to pick them for sensor data, and how to check you picked well.</description><category>Software Architecture</category><category>TimescaleDB</category><category>PostgreSQL</category><category>compression</category><category>time-series</category><category>cost</category><content:encoded><![CDATA[<p>Sensor data piles up. A platform that keeps years of readings spends most of its database bill on rows nobody has looked at since last month. TimescaleDB's compression turns those old rows into compact, column-by-column batches, and queries can still read them with plain SQL.</p>
+<p>How well it works comes down to two settings: <strong>what you segment by</strong> and <strong>what you order by</strong>. Get them right and old data becomes small and still fast to query. Get them wrong and you save little, or make your common queries slower.</p>
+<h2 id="how-compression-lays-out-the-data">How compression lays out the data</h2>
+<p>A hypertable is split into chunks, one per time range. When a chunk is compressed, TimescaleDB groups its rows into batches of up to a thousand. Inside a batch, each column is stored together and compressed with a method suited to its type.</p>
+<p>The two settings decide how the batches are built:</p>
+<ul>
+<li><strong>Segment by:</strong> rows with the same value in these columns go into the same batches. Think of it as <em>"keep each sensor's readings together"</em>.</li>
+<li><strong>Order by:</strong> the order of rows inside each batch. TimescaleDB also keeps the minimum and maximum of this column for each batch, so a query can skip batches that cannot match.</li>
+</ul>
+<h2 id="the-setup">The setup</h2>
+<p>For a readings table with one row per point per timestamp:</p>
+<pre><code class="language-sql">ALTER TABLE readings SET (
+  timescaledb.compress,
+  timescaledb.compress_segmentby = 'point_id',
+  timescaledb.compress_orderby   = 'ts DESC'
+);
+
+SELECT add_compression_policy('readings', INTERVAL '7 days');
+</code></pre>
+<p>Chunks older than seven days are compressed in the background.</p>
+<h2 id="choosing-the-segment-column">Choosing the segment column</h2>
+<p>Pick the column your queries filter on with an exact match, nearly always the sensor or point ID. A question like <em>"this point, last month"</em> then opens only that point's batches.</p>
+<p>Two ways to get it wrong:</p>
+<ul>
+<li><strong>Too many distinct values.</strong> Segmenting by something close to unique, such as a reading ID, leaves one or two rows per batch. There is nothing to compress.</li>
+<li><strong>Too few.</strong> Segmenting by a site with only a handful of values makes huge, mixed batches, and a query for one point has to open all of them.</li>
+</ul>
+<p>In a multi-tenant table, segment by tenant and point together, since every query filters on both anyway.</p>
+<h2 id="choosing-the-order-column">Choosing the order column</h2>
+<p>For sensor data this is almost always time, newest first. Readings from one sensor change slowly over time, so sorting by time puts similar values next to each other, which is what the compression methods are good at. It also makes the stored minimum and maximum useful for skipping batches in time-range queries.</p>
+<h2 id="when-to-compress">When to compress</h2>
+<p>Compress a chunk once it stops getting writes. Set the policy longer than your chunk interval plus the longest delay you expect for late data. Writing into compressed chunks works, but it costs more, so it should be the exception.</p>
+<h2 id="check-what-you-got">Check what you got</h2>
+<pre><code class="language-sql">SELECT pg_size_pretty(before_compression_total_bytes) AS before,
+       pg_size_pretty(after_compression_total_bytes)  AS after
+FROM hypertable_compression_stats('readings');
+</code></pre>
+<p>Then run your three most common queries against compressed data and compare their times with the same queries on uncompressed data. The size saving is only half the result. The other half is whether the dashboards are still fast.</p>
+<h2 id="trade-offs">Trade-offs</h2>
+<ul>
+<li><strong>Changing your mind costs work.</strong> New settings apply as chunks are compressed. Old chunks keep the old layout until you decompress and compress them again, so test on a copy of real data first.</li>
+<li><strong>Wide tables compress differently.</strong> A table with one column per measurement behaves differently from one row per point. Test with your own shape of data.</li>
+<li><strong>Updates and deletes on old data are slower.</strong> If old readings get corrected often, keep a longer uncompressed window.</li>
+</ul>
+<h2 id="before-you-turn-it-on">Before you turn it on</h2>
+<ol>
+<li>Which column do your queries always filter on with an exact match?</li>
+<li>How many distinct values does it have per chunk?</li>
+<li>How late can data arrive?</li>
+<li>Have you timed your common queries on a compressed copy?</li>
+</ol>]]></content:encoded></item>
 <item><title>Teach your agent&#x27;s tools to say &quot;I don&#x27;t know&quot;</title><link>https://capt-jack-21.github.io/blog/posts/agent-tools-should-say-i-dont-know/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/agent-tools-should-say-i-dont-know/</guid><pubDate>Tue, 20 Aug 2024 09:00:00 +0530</pubDate><description>When a tool returns an empty list, an AI agent fills the gap with a guess. Tools that report what they could not find are the cheapest guardrail you can add.</description><category>Agentic AI</category><category>agents</category><category>tool use</category><category>Claude</category><category>grounding</category><category>evals</category><category>building automation</category><content:encoded><![CDATA[<p>An operator asks a building agent: <em>"Any alarms on AHU-3?"</em> The agent calls a tool, the tool returns an empty list, and the agent answers: <em>"No, AHU-3 has no active alarms."</em></p>
 <p>The answer sounds right. It is wrong. The point is named <code>AHU-03</code> in the system, so the tool found nothing to look at. An empty list meant <em>"I don't know"</em>, and the model read it as <em>"all clear"</em>.</p>
 <p><strong>The tool decides what is true. The model decides how to say it.</strong> So the tool has to be honest about what it could not find.</p>
@@ -387,6 +462,23 @@ his cur
 <li>Does the test message go missing too?</li>
 <li>Is the data lost, or just late?</li>
 </ol>]]></content:encoded></item>
+<item><title>MQTT shared subscriptions: scaling consumers without duplicates</title><link>https://capt-jack-21.github.io/blog/posts/mqtt-shared-subscriptions-scaling-consumers-without-duplicates/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/mqtt-shared-subscriptions-scaling-consumers-without-duplicates/</guid><pubDate>Tue, 05 Dec 2023 09:00:00 +0530</pubDate><description>Run two copies of a service that subscribes to device data and every message gets processed twice. Shared subscriptions split the work instead, with a few things to watch.</description><category>IIoT</category><category>MQTT</category><category>MQTT 5</category><category>shared subscriptions</category><category>EMQX</category><category>scaling</category><content:encoded><![CDATA[<p>A service that writes device readings to a database subscribes to <code>site/+/+/telemetry</code>. It keeps up, until it does not. The obvious fix is to run a second copy. Now both copies receive every message, and every reading is written twice.</p>
+<p>MQTT 5 has a built-in answer: <strong>shared subscriptions</strong>. Several clients join one group, and the broker hands each message to just one member of it.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Subscribe with a group name in front of the topic:</p>
+<pre><code>$share/ingest/site/+/+/telemetry
+</code></pre>
+<p>Every client that subscribes with the group name <code>ingest</code> shares the stream. Add a third copy of the service and the load spreads three ways. Remove one and the others pick up its share.</p>
+<p>Most brokers support it, including EMQX, HiveMQ, Mosquitto and AWS IoT Core. Some also accept it from MQTT 3.1.1 clients.</p>
+<h2 id="what-to-watch">What to watch</h2>
+<ul>
+<li><strong>Order is no longer guaranteed.</strong> Two readings from one device can go to two different members and be written in either order. Some brokers can send all messages for one topic to the same member, which keeps each device in order. Otherwise, rely on sequence numbers in the messages, not on arrival order.</li>
+<li><strong>A member that drops can cause redelivery.</strong> QoS 1 messages it had not acknowledged may go to another member. Make the writes safe to repeat, for example with a unique key on device, boot number and sequence.</li>
+<li><strong>Slow members still get their share.</strong> Depending on the broker's strategy, a struggling member keeps receiving messages. Check which strategies your broker offers, such as round robin or least busy.</li>
+<li><strong>Retained messages are not sent to shared subscriptions.</strong> A new member does not get the last value on each topic, which is usually what an ingest service wants anyway.</li>
+</ul>
+<h2 id="in-short">In short</h2>
+<p>Shared subscriptions turn one consumer into a pool with a single line of change. Pair them with idempotent writes and sequence numbers, and adding capacity becomes starting another copy.</p>]]></content:encoded></item>
 <item><title>One policy that keeps tenants apart: Postgres row-level security</title><link>https://capt-jack-21.github.io/blog/posts/one-policy-that-keeps-tenants-apart-postgres-row-level-security/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/one-policy-that-keeps-tenants-apart-postgres-row-level-security/</guid><pubDate>Wed, 08 Nov 2023 09:00:00 +0530</pubDate><description>In a multi-tenant SaaS, one forgotten WHERE clause can show one customer another customer&#x27;s data. Row-level security moves that check into the database, where nobody can forget it.</description><category>Software Architecture</category><category>PostgreSQL</category><category>row-level security</category><category>multi-tenant</category><category>SaaS</category><category>security</category><content:encoded><![CDATA[<p>In a multi-tenant SaaS, every query needs the same filter: <code>WHERE tenant_id = ...</code>. Hundreds of queries get it right. The one that does not shows a customer someone else's data.</p>
 <p>Postgres can do that check itself. With <strong>row-level security (RLS)</strong>, the database adds the tenant filter to every query on a table, whether the developer remembered or not.</p>
 <h2 id="the-setup">The setup</h2>

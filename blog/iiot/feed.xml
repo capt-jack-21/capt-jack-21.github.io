@@ -119,6 +119,23 @@ his cur
 <li>Does the test message go missing too?</li>
 <li>Is the data lost, or just late?</li>
 </ol>]]></content:encoded></item>
+<item><title>MQTT shared subscriptions: scaling consumers without duplicates</title><link>https://capt-jack-21.github.io/blog/posts/mqtt-shared-subscriptions-scaling-consumers-without-duplicates/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/mqtt-shared-subscriptions-scaling-consumers-without-duplicates/</guid><pubDate>Tue, 05 Dec 2023 09:00:00 +0530</pubDate><description>Run two copies of a service that subscribes to device data and every message gets processed twice. Shared subscriptions split the work instead, with a few things to watch.</description><category>IIoT</category><category>MQTT</category><category>MQTT 5</category><category>shared subscriptions</category><category>EMQX</category><category>scaling</category><content:encoded><![CDATA[<p>A service that writes device readings to a database subscribes to <code>site/+/+/telemetry</code>. It keeps up, until it does not. The obvious fix is to run a second copy. Now both copies receive every message, and every reading is written twice.</p>
+<p>MQTT 5 has a built-in answer: <strong>shared subscriptions</strong>. Several clients join one group, and the broker hands each message to just one member of it.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Subscribe with a group name in front of the topic:</p>
+<pre><code>$share/ingest/site/+/+/telemetry
+</code></pre>
+<p>Every client that subscribes with the group name <code>ingest</code> shares the stream. Add a third copy of the service and the load spreads three ways. Remove one and the others pick up its share.</p>
+<p>Most brokers support it, including EMQX, HiveMQ, Mosquitto and AWS IoT Core. Some also accept it from MQTT 3.1.1 clients.</p>
+<h2 id="what-to-watch">What to watch</h2>
+<ul>
+<li><strong>Order is no longer guaranteed.</strong> Two readings from one device can go to two different members and be written in either order. Some brokers can send all messages for one topic to the same member, which keeps each device in order. Otherwise, rely on sequence numbers in the messages, not on arrival order.</li>
+<li><strong>A member that drops can cause redelivery.</strong> QoS 1 messages it had not acknowledged may go to another member. Make the writes safe to repeat, for example with a unique key on device, boot number and sequence.</li>
+<li><strong>Slow members still get their share.</strong> Depending on the broker's strategy, a struggling member keeps receiving messages. Check which strategies your broker offers, such as round robin or least busy.</li>
+<li><strong>Retained messages are not sent to shared subscriptions.</strong> A new member does not get the last value on each topic, which is usually what an ingest service wants anyway.</li>
+</ul>
+<h2 id="in-short">In short</h2>
+<p>Shared subscriptions turn one consumer into a pool with a single line of change. Pair them with idempotent writes and sequence numbers, and adding capacity becomes starting another copy.</p>]]></content:encoded></item>
 <item><title>MQTT retained messages and last will: make your dashboard tell the truth</title><link>https://capt-jack-21.github.io/blog/posts/mqtt-retained-messages-and-last-will/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/mqtt-retained-messages-and-last-will/</guid><pubDate>Thu, 14 Sep 2023 09:00:00 +0530</pubDate><description>Two MQTT flags decide whether a dashboard shows a real value, an old value or nothing at all. Here is how retained messages and the last will work, where they bite, and the settings I use.</description><category>IIoT</category><category>MQTT</category><category>MQTT 5</category><category>EMQX</category><category>Mosquitto</category><category>HiveMQ</category><category>device status</category><content:encoded><![CDATA[<p>Open a dashboard and look at a pump. It says <em>online</em> and <em>4.2 kW</em>. Two questions matter more than the numbers: is that value from now, and is the pump really there?</p>
 <p>MQTT gives you two tools to answer them. A <strong>retained message</strong> lets the broker remember the last value on a topic, so a new screen does not start empty. A <strong>last will</strong> lets the broker speak for a device that has gone silent. Used well, they make a dashboard honest. Used carelessly, they make it lie with confidence.</p>
 <p><strong>The rule: retain state, never retain commands, and give every retained value a way to expire.</strong></p>
