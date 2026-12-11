@@ -30,8 +30,58 @@
   "placeholder": false
  },
  {
+  "slug": "agent-tools-should-say-i-dont-know",
+  "title": "Teach your agent's tools to say \"I don't know\"",
+  "theme": "ai",
+  "themeName": "Agentic AI",
+  "color": "#ffd400",
+  "type": "Opinion",
+  "mins": 2,
+  "placeholder": false
+ },
+ {
   "slug": "where-did-my-iot-data-go",
   "title": "Where did my IoT data go? Tracking it without tracking everything",
+  "theme": "iiot",
+  "themeName": "IIoT",
+  "color": "#ffd400",
+  "type": "Teardown",
+  "mins": 4,
+  "placeholder": false
+ },
+ {
+  "slug": "one-policy-that-keeps-tenants-apart-postgres-row-level-security",
+  "title": "One policy that keeps tenants apart: Postgres row-level security",
+  "theme": "arch",
+  "themeName": "Software Architecture",
+  "color": "#ffd400",
+  "type": "Problem solved",
+  "mins": 2,
+  "placeholder": false
+ },
+ {
+  "slug": "mqtt-retained-messages-and-last-will",
+  "title": "MQTT retained messages and last will: make your dashboard tell the truth",
+  "theme": "iiot",
+  "themeName": "IIoT",
+  "color": "#ffd400",
+  "type": "Problem solved",
+  "mins": 5,
+  "placeholder": false
+ },
+ {
+  "slug": "lab-notes-an-esp32-boot-counter-that-survives-reboots",
+  "title": "Lab notes: an ESP32 boot counter that survives reboots",
+  "theme": "robotics",
+  "themeName": "Robotics / Embedded",
+  "color": "#ffd400",
+  "type": "Lab notes",
+  "mins": 2,
+  "placeholder": false
+ },
+ {
+  "slug": "aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity",
+  "title": "AWS IoT Core provisioning, part 1: how a device gets its identity",
   "theme": "iiot",
   "themeName": "IIoT",
   "color": "#ffd400",

@@ -60,4 +60,39 @@
 <p>This is a working prototype, not a certified safety system. It was tested on a bench with one pump.</p>
 <h2 id="read-the-code">Read the code</h2>
 <p>Firmware for both nodes, the ESP-NOW protocol and the HMI are open source under the MIT licence at github.com/capt-jack-21/pumpsentinel. Built with ESP-IDF, FreeRTOS, ESP-NOW, LVGL v8, an Isolation Forest and an n8n webhook.</p>]]></content:encoded></item>
+<item><title>Lab notes: an ESP32 boot counter that survives reboots</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-an-esp32-boot-counter-that-survives-reboots/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-an-esp32-boot-counter-that-survives-reboots/</guid><pubDate>Thu, 06 Jul 2023 09:00:00 +0530</pubDate><description>A sequence number starts again at zero every time a device reboots. A boot counter kept in flash tells the platform a restart from a replay, and it takes a dozen lines of ESP-IDF code.</description><category>Robotics / Embedded</category><category>ESP32</category><category>ESP-IDF</category><category>NVS</category><category>firmware</category><category>sequence numbers</category><category>telemetry</category><content:encoded><![CDATA[<p>A device that numbers its messages 1, 2, 3 has a problem the moment it reboots: it starts again at 1. To the platform, message 1 after a reboot looks just like an old message 1 arriving late.</p>
+<p>The fix is a second number that only goes up: a <strong>boot counter</strong>. Every message carries both, as <em>(boot, sequence)</em>. The sequence lives in memory and starts at zero. The boot counter lives in flash and goes up by one on every start. Together they never repeat.</p>
+<h2 id="keeping-it-in-flash">Keeping it in flash</h2>
+<p>On an ESP32, the place for this is NVS, the small key-value store in flash that survives power loss. With ESP-IDF:</p>
+<pre><code class="language-c">#include &quot;nvs_flash.h&quot;
+#include &quot;nvs.h&quot;
+
+uint32_t next_boot_number(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());   // note: this also wipes the counter
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open(&quot;telemetry&quot;, NVS_READWRITE, &amp;h));
+    uint32_t boot = 0;
+    nvs_get_u32(h, &quot;boot&quot;, &amp;boot);            // stays 0 on the very first boot
+    boot++;
+    ESP_ERROR_CHECK(nvs_set_u32(h, &quot;boot&quot;, boot));
+    ESP_ERROR_CHECK(nvs_commit(h));
+    nvs_close(h);
+    return boot;
+}
+</code></pre>
+<p>Call it once at startup, keep the result, and send it with every message.</p>
+<h2 id="things-i-learned-the-hard-way">Things I learned the hard way</h2>
+<ul>
+<li><strong>Write once per boot, never per message.</strong> Flash wears out. NVS spreads the writes around, but writing on every message still eats into the chip's life for no reason.</li>
+<li><strong>RTC memory is not enough.</strong> It survives deep sleep but not a power cut. NVS survives both.</li>
+<li><strong>An erase resets the counter.</strong> The fallback above wipes NVS, and so does a full flash erase when you reflash. The counter drops back to 1, and the platform sees a boot number going backwards. Decide what that means on the platform side: I treat it as the start of a new life for the device, and log it, rather than throwing its messages away as stale.</li>
+</ul>
+<p>For what the platform does with these two numbers, see <a href="../out-of-order-events-and-the-digital-twin/">Out-of-order events quietly corrupt your digital twin</a>.</p>]]></content:encoded></item>
 </channel></rss>

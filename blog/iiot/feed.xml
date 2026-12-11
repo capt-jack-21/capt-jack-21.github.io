@@ -47,6 +47,180 @@
 <li>Does the test message go missing too?</li>
 <li>Is the data lost, or just late?</li>
 </ol>]]></content:encoded></item>
+<item><title>MQTT retained messages and last will: make your dashboard tell the truth</title><link>https://capt-jack-21.github.io/blog/posts/mqtt-retained-messages-and-last-will/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/mqtt-retained-messages-and-last-will/</guid><pubDate>Thu, 14 Sep 2023 09:00:00 +0530</pubDate><description>Two MQTT flags decide whether a dashboard shows a real value, an old value or nothing at all. Here is how retained messages and the last will work, where they bite, and the settings I use.</description><category>IIoT</category><category>MQTT</category><category>MQTT 5</category><category>EMQX</category><category>Mosquitto</category><category>HiveMQ</category><category>device status</category><content:encoded><![CDATA[<p>Open a dashboard and look at a pump. It says <em>online</em> and <em>4.2 kW</em>. Two questions matter more than the numbers: is that value from now, and is the pump really there?</p>
+<p>MQTT gives you two tools to answer them. A <strong>retained message</strong> lets the broker remember the last value on a topic, so a new screen does not start empty. A <strong>last will</strong> lets the broker speak for a device that has gone silent. Used well, they make a dashboard honest. Used carelessly, they make it lie with confidence.</p>
+<p><strong>The rule: retain state, never retain commands, and give every retained value a way to expire.</strong></p>
+<h2 id="what-each-one-does">What each one does</h2>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>What the broker does</th>
+<th>Good for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Retained message</td>
+<td>Keeps the last retained message on each topic and hands it to anyone who subscribes later</td>
+<td>Current state: online or offline, setpoints, the latest reading</td>
+</tr>
+<tr>
+<td>Last will</td>
+<td>Publishes a message the device left with it at connect time, if the device drops off without saying goodbye</td>
+<td>Marking a device offline when its power or network dies</td>
+</tr>
+</tbody>
+</table>
+<p>The broker keeps one retained message per topic, not a history. Each new one replaces the last.</p>
+<p>The will fires when the connection closes without a proper disconnect, or when the device stays silent for about one and a half times its keepalive. A device with a 30 second keepalive is declared gone after roughly 45 seconds.</p>
+<h2 id="the-pattern-that-works">The pattern that works</h2>
+<p>Give each device a status topic, and use both features on it:</p>
+<ol>
+<li>At connect, the device sets its will to <code>offline</code> on <code>site1/pump-07/status</code>, with retain on.</li>
+<li>Once connected, it publishes <code>online</code> to the same topic, also retained.</li>
+<li>If it dies, the broker publishes the will, and the retained value flips to <code>offline</code> for everyone, including screens that open later.</li>
+<li>If it shuts down on purpose, it publishes <code>offline</code> itself before disconnecting, because a clean disconnect throws the will away.</li>
+</ol>
+<h2 id="where-it-bites">Where it bites</h2>
+<p><strong>A dead device keeps its last reading forever.</strong> The retained <code>4.2 kW</code> stays on the broker long after the pump is removed. Anyone who subscribes sees a confident, stale number. To clear a retained message, publish an empty payload with retain on. In MQTT 5, a better fix is a message expiry on the reading, so the broker drops it by itself when it gets too old.</p>
+<p><strong>A retained command replays itself.</strong> Publish <em>open valve 3</em> with retain on, and the controller gets it again every time it reconnects. Picture a reboot at 2 a.m. that opens a valve nobody asked for. Commands are events, not state. Never retain them.</p>
+<p><strong>A short network blip looks like an outage.</strong> The will fires on every drop, so a flaky cellular link makes the status flap between online and offline. MQTT 5 has a will delay: if the device comes back within that window, the will is never sent. One catch: the broker sends the will when the delay ends <em>or</em> the session ends, whichever comes first. With a session expiry of zero, the delay does nothing. Set the session expiry at least as long as the will delay.</p>
+<p><strong>A wildcard subscription floods you on reconnect.</strong> Subscribing to <code>site1/#</code> delivers every retained message under it, all at once. With a persistent session, that burst happens again on every reconnect. MQTT 5 lets a subscriber ask for retained messages only on its first subscribe (retain handling 1), or never (retain handling 2).</p>
+<p><strong>The will cannot say when it happened.</strong> It is written at connect time, so any timestamp inside it is the connect time. Consumers should use the arrival time of the will, not a time inside it.</p>
+<p><strong>Retained messages may not survive a broker restart.</strong> Check how your broker stores them. Mosquitto, for example, only keeps them across a restart when persistence is turned on. EMQX and HiveMQ have their own storage settings for retained messages.</p>
+<h2 id="the-settings-in-code">The settings in code</h2>
+<p>A Node.js device using the <code>mqtt</code> package with MQTT 5:</p>
+<pre><code class="language-js">import mqtt from &quot;mqtt&quot;;
+
+const id = &quot;pump-07&quot;;
+const status = `site1/${id}/status`;
+
+const client = mqtt.connect(&quot;mqtts://broker.example.com&quot;, {
+  clientId: id,
+  protocolVersion: 5,
+  keepalive: 30,                                 // declared gone after about 45 s of silence
+  clean: false,
+  properties: { sessionExpiryInterval: 120 },    // must be at least the will delay
+  will: {
+    topic: status,
+    payload: JSON.stringify({ state: &quot;offline&quot;, reason: &quot;lost&quot; }),
+    qos: 1,
+    retain: true,
+    properties: { willDelayInterval: 20 },       // ride out short blips
+  },
+});
+
+client.on(&quot;connect&quot;, () =&gt; {
+  client.publish(status, JSON.stringify({ state: &quot;online&quot;, ts: Date.now() }), { qos: 1, retain: true });
+});
+
+export function report(kw) {
+  client.publish(`site1/${id}/power`, JSON.stringify({ kw, ts: Date.now() }), {
+    qos: 1,
+    retain: true,
+    properties: { messageExpiryInterval: 300 },  // a 5 minute old reading is not &quot;now&quot;
+  });
+}
+
+export async function shutdown() {
+  // a clean disconnect does not fire the will, so say goodbye ourselves
+  await client.publishAsync(status, JSON.stringify({ state: &quot;offline&quot;, reason: &quot;shutdown&quot; }), { qos: 1, retain: true });
+  await client.endAsync();
+}
+</code></pre>
+<p>Two habits make the consumer side honest too. Put a timestamp in every reading, so a screen can grey out a value that is older than it should be. And keep commands on their own topics, with retain off.</p>
+<h2 id="trade-offs">Trade-offs</h2>
+<ul>
+<li><strong>Expiry needs MQTT 5</strong> on both the device and the broker. On MQTT 3.1.1 you have to clear stale values yourself, or let consumers judge age from the timestamp.</li>
+<li><strong>A longer will delay means a slower alarm.</strong> Twenty seconds hides blips but also delays the real outage by twenty seconds. Pick it per device type: a vehicle on cellular needs more slack than a meter on Ethernet.</li>
+<li><strong>Retained state is a convenience, not a database.</strong> The broker holds the latest value. History belongs in your time-series store.</li>
+</ul>
+<h2 id="when-a-dashboard-looks-wrong-check-this-first">When a dashboard looks wrong, check this first</h2>
+<ol>
+<li>Is the value retained, and how old is its timestamp?</li>
+<li>Did the device publish <code>offline</code> before a planned shutdown?</li>
+<li>Is the will delay longer than the session expiry allows?</li>
+<li>Is anything on a command topic retained?</li>
+</ol>
+<p>Most "the dashboard is lying" problems with MQTT come down to one of these four.</p>]]></content:encoded></item>
+<item><title>AWS IoT Core provisioning, part 1: how a device gets its identity</title><link>https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity/</guid><pubDate>Wed, 22 Mar 2023 09:00:00 +0530</pubDate><description>Before a device can send a single reading to AWS IoT Core, it needs a certificate, a policy and a name. There are six ways to get there. This post maps them out and shows which one fits which kind of fleet.</description><category>IIoT</category><category>AWS IoT Core</category><category>provisioning</category><category>X.509</category><category>fleet provisioning</category><category>JITP</category><category>security</category><content:encoded><![CDATA[<p>A new device in a box knows nothing. It does not know which account it belongs to, what it is called, or what it is allowed to do. Before it can send its first reading to AWS IoT Core, three things have to exist:</p>
+<ul>
+<li><strong>A certificate</strong>, with a private key that only the device holds. This is how the device proves who it is.</li>
+<li><strong>A policy</strong> attached to that certificate. This says which topics it may publish and subscribe to.</li>
+<li><strong>A thing</strong> in the registry, usually. This is the device's name and record on the AWS side.</li>
+</ul>
+<p>Provisioning is how those three get created and tied together. AWS offers several ways to do it, and the right one depends on a single question: <strong>who can be trusted to vouch for the device, and when?</strong></p>
+<p>This is part 1 of a series. Here I map out all the methods side by side. The later parts go through them one at a time.</p>
+<h2 id="the-six-methods">The six methods</h2>
+<p><strong>1. One device at a time.</strong> You create a certificate and key in the console or with the CLI, attach a policy, create a thing, and copy the files onto the device. It is the simplest way to learn and a poor way to build a product, because the private key was made somewhere other than the device and then moved.</p>
+<p><strong>2. Bulk registration.</strong> You give AWS a provisioning template and a file in S3 with one line per device, and it registers them all in one task. It suits a factory that already knows every device's details before shipping.</p>
+<p><strong>3. Just-in-time provisioning (JITP).</strong> You register your own certificate authority (CA) with AWS IoT and attach a provisioning template to it. Each device ships with a certificate signed by your CA. The first time a device connects, AWS sees a certificate it has never met, checks that your CA signed it, and creates the thing, activates the certificate and attaches the policy from the template. That first connection is dropped, so the device has to reconnect.</p>
+<p><strong>4. Just-in-time registration (JITR).</strong> Like JITP, but instead of a template, AWS registers the certificate as pending and announces it on a special topic. Your own code, usually a Lambda function, decides whether to activate it and what to create. More work, but you get to run any check you like.</p>
+<p><strong>5. Fleet provisioning by claim.</strong> Every device ships with the same <em>claim</em> certificate, which can do almost nothing except ask for a real identity. On first boot, the device asks AWS IoT over MQTT for a new certificate, then asks a provisioning template to register it. A pre-provisioning hook, a Lambda function, can check the request (for example, against a list of serial numbers) before AWS says yes. The device then reconnects with its own certificate.</p>
+<p><strong>6. Fleet provisioning by trusted user.</strong> An installer with an app and AWS credentials asks for a temporary claim certificate that only lasts a few minutes, and hands it to the device during setup. From there the flow is the same as method 5.</p>
+<h2 id="side-by-side">Side by side</h2>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Who makes the device key</th>
+<th>Needs your own CA</th>
+<th>Best fit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One at a time</td>
+<td>You, then copy it over</td>
+<td>No</td>
+<td>Learning, a handful of devices</td>
+</tr>
+<tr>
+<td>Bulk registration</td>
+<td>Factory or you</td>
+<td>Optional</td>
+<td>A known batch, registered before shipping</td>
+</tr>
+<tr>
+<td>JITP</td>
+<td>The factory, signed by your CA</td>
+<td>Yes</td>
+<td>Large fleets with a secure manufacturing line</td>
+</tr>
+<tr>
+<td>JITR</td>
+<td>The factory, signed by your CA</td>
+<td>Yes</td>
+<td>Same, when activation needs your own checks</td>
+</tr>
+<tr>
+<td>Fleet by claim</td>
+<td>The device, on first boot</td>
+<td>No</td>
+<td>Devices that cannot get a unique key in the factory</td>
+</tr>
+<tr>
+<td>Fleet by trusted user</td>
+<td>The device, during setup</td>
+<td>No</td>
+<td>Devices set up on site by an installer with a phone</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-i-look-for-when-choosing">What I look for when choosing</h2>
+<p><strong>Where is the private key born?</strong> The best answer is on the device, and it never leaves. With fleet provisioning, the device can send a certificate signing request, so AWS signs a key it never sees. With JITP and JITR, that depends on how the factory makes the key.</p>
+<p><strong>What does a stolen device give away?</strong> With a claim certificate, every device ships the same secret. Keep its policy as narrow as possible, check each request in a pre-provisioning hook, and be ready to replace the claim if it leaks. With a CA-signed certificate per device, a stolen device gives away one identity, which you can revoke.</p>
+<p><strong>Who is around at first boot?</strong> A factory line, an installer with a phone, or nobody at all? That decides between bulk, trusted user and claim.</p>
+<p><strong>Do you run a CA?</strong> JITP and JITR need one, and running a CA well is real work: protecting its key, rotating it, revoking certificates. If you do not want that job, fleet provisioning lets AWS issue the certificates.</p>
+<h2 id="questions-to-answer-before-you-pick">Questions to answer before you pick</h2>
+<ol>
+<li>Can each device get its own key and certificate in the factory?</li>
+<li>Who, or what, is present when the device first powers on?</li>
+<li>What should happen to a device that is stolen or cloned?</li>
+<li>Will you run your own CA, or let AWS issue the certificates?</li>
+</ol>
+<p>Most fleets land on JITP when the factory can do the work, and on fleet provisioning when it cannot. Part 2 goes through fleet provisioning by claim from start to finish.</p>]]></content:encoded></item>
 <item><title>Out-of-order events quietly corrupt your digital twin</title><link>https://capt-jack-21.github.io/blog/posts/out-of-order-events-and-the-digital-twin/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/out-of-order-events-and-the-digital-twin/</guid><pubDate>Sun, 05 May 2019 09:00:00 +0530</pubDate><description>In an autoclave or a telematics unit, the order of events is part of what they mean. A counter beside the timestamp is how the platform knows what really happened.</description><category>IIoT</category><category>digital twin</category><category>event ordering</category><category>sequence numbers</category><category>MQTT</category><category>telematics</category><category>autoclave</category><content:encoded><![CDATA[<p>Some events only make sense in order. Take an industrial autoclave that cures composite parts. The part goes through a controlled profile of temperature, pressure and vacuum: ramp, dwell, cool. A digital twin follows those stages and decides what is true about the part right now. If "cool" is processed before "dwell", the twin has the cure going backwards, and every decision built on that state (an alert, a quality release, a batch record) is built on something that did not happen.</p>
 <p>A telematics unit has the same weakness. "Ignition off" processed ahead of the last position report ends the trip early. A harsh-braking event that lands after the trip closed gets attached to the wrong journey.</p>
 <p>The rule that follows: <strong>for these systems, the order of events is part of the data, and the platform has to be able to prove it.</strong></p>

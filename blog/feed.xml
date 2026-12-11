@@ -197,6 +197,57 @@
 </ul>
 <h2 id="when-i-would-choose-otherwise">When I would choose otherwise</h2>
 <p>If the platform only ever needs metrics with labels, nobody joins them to business data, and the write rate is far beyond what a tuned Postgres node handles, a dedicated time-series database is the simpler answer. For platforms where the value is in the joins, Postgres wins.</p>]]></content:encoded></item>
+<item><title>Teach your agent&#x27;s tools to say &quot;I don&#x27;t know&quot;</title><link>https://capt-jack-21.github.io/blog/posts/agent-tools-should-say-i-dont-know/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/agent-tools-should-say-i-dont-know/</guid><pubDate>Tue, 20 Aug 2024 09:00:00 +0530</pubDate><description>When a tool returns an empty list, an AI agent fills the gap with a guess. Tools that report what they could not find are the cheapest guardrail you can add.</description><category>Agentic AI</category><category>agents</category><category>tool use</category><category>Claude</category><category>grounding</category><category>evals</category><category>building automation</category><content:encoded><![CDATA[<p>An operator asks a building agent: <em>"Any alarms on AHU-3?"</em> The agent calls a tool, the tool returns an empty list, and the agent answers: <em>"No, AHU-3 has no active alarms."</em></p>
+<p>The answer sounds right. It is wrong. The point is named <code>AHU-03</code> in the system, so the tool found nothing to look at. An empty list meant <em>"I don't know"</em>, and the model read it as <em>"all clear"</em>.</p>
+<p><strong>The tool decides what is true. The model decides how to say it.</strong> So the tool has to be honest about what it could not find.</p>
+<h2 id="return-a-status-not-just-data">Return a status, not just data</h2>
+<p>Instead of <code>[]</code>, the tool returns why it is empty:</p>
+<pre><code class="language-json">{
+  &quot;status&quot;: &quot;not_found&quot;,
+  &quot;asked_for&quot;: &quot;AHU-3&quot;,
+  &quot;reason&quot;: &quot;no equipment with that name&quot;,
+  &quot;near_matches&quot;: [&quot;AHU-03&quot;]
+}
+</code></pre>
+<p>Now the agent can say what really happened, or try again with <code>AHU-03</code>.</p>
+<p>A small set of statuses covers most cases:</p>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ok</code></td>
+<td>Found it, here is the data</td>
+</tr>
+<tr>
+<td><code>not_found</code></td>
+<td>Nothing by that name or in that range</td>
+</tr>
+<tr>
+<td><code>stale</code></td>
+<td>Found it, but the last value is old, with its age</td>
+</tr>
+<tr>
+<td><code>no_access</code></td>
+<td>It exists, but this user may not see it</td>
+</tr>
+<tr>
+<td><code>partial</code></td>
+<td>Some sources answered and some did not</td>
+</tr>
+</tbody>
+</table>
+<h2 id="back-it-up-in-two-places">Back it up in two places</h2>
+<ul>
+<li><strong>In the instructions:</strong> if a tool says <code>not_found</code>, <code>stale</code> or <code>partial</code>, say so plainly and never fill the gap with an assumption.</li>
+<li><strong>In the evals:</strong> write test cases where the data is missing on purpose, and fail any answer that sounds sure of itself. A guardrail you never test is a hope.</li>
+</ul>
+<h2 id="why-it-matters">Why it matters</h2>
+<p>A wrong answer from an agent costs more than no answer, because people act on it. Making every tool report what it could not do takes an afternoon. It removes a whole class of confident wrong answers before anyone has to write a clever prompt.</p>]]></content:encoded></item>
 <item><title>Where did my IoT data go? Tracking it without tracking everything</title><link>https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</guid><pubDate>Wed, 14 Feb 2024 09:00:00 +0530</pubDate><description>You cannot follow every message from a sensor to a database. You do not need to. Here is a simple way to know where data goes missing.</description><category>IIoT</category><category>observability</category><category>MQTT</category><category>TimescaleDB</category><category>OpenTelemetry</category><category>data lineage</category><content:encoded><![CDATA[<p>Think about a parcel. You can see each stop it passed through, so when it goes missing you know where to look.</p>
 <p>Data from a sensor makes a similar trip. It leaves the sensor, passes through a <strong>broker</strong> (the post office for messages), then splits in two: a <strong>live path</strong> that feeds dashboards, and a <strong>storage path</strong> that keeps history. Both end up in a database. When a number is missing on a screen, the question is always the same: <em>where did it go?</em></p>
 <p>You could follow every single message the way a courier tracks a parcel. With thousands of messages a second, that costs far too much, and the tracking itself slows down the system it is watching. The good news is that you do not need it.</p>
@@ -243,6 +294,242 @@
 <li>Does the test message go missing too?</li>
 <li>Is the data lost, or just late?</li>
 </ol>]]></content:encoded></item>
+<item><title>One policy that keeps tenants apart: Postgres row-level security</title><link>https://capt-jack-21.github.io/blog/posts/one-policy-that-keeps-tenants-apart-postgres-row-level-security/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/one-policy-that-keeps-tenants-apart-postgres-row-level-security/</guid><pubDate>Wed, 08 Nov 2023 09:00:00 +0530</pubDate><description>In a multi-tenant SaaS, one forgotten WHERE clause can show one customer another customer&#x27;s data. Row-level security moves that check into the database, where nobody can forget it.</description><category>Software Architecture</category><category>PostgreSQL</category><category>row-level security</category><category>multi-tenant</category><category>SaaS</category><category>security</category><content:encoded><![CDATA[<p>In a multi-tenant SaaS, every query needs the same filter: <code>WHERE tenant_id = ...</code>. Hundreds of queries get it right. The one that does not shows a customer someone else's data.</p>
+<p>Postgres can do that check itself. With <strong>row-level security (RLS)</strong>, the database adds the tenant filter to every query on a table, whether the developer remembered or not.</p>
+<h2 id="the-setup">The setup</h2>
+<pre><code class="language-sql">ALTER TABLE readings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE readings FORCE ROW LEVEL SECURITY;   -- applies to the table owner too
+
+CREATE POLICY tenant_isolation ON readings
+  USING      (tenant_id = current_setting('app.tenant_id', true)::uuid)
+  WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
+</code></pre>
+<p><code>USING</code> filters what a query can see. <code>WITH CHECK</code> stops a write from landing in another tenant's rows.</p>
+<p>The application sets the tenant at the start of each transaction:</p>
+<pre><code class="language-sql">BEGIN;
+SELECT set_config('app.tenant_id', '6f1c...', true);  -- true: only for this transaction
+SELECT * FROM readings WHERE ts &gt; now() - interval '1 hour';
+COMMIT;
+</code></pre>
+<h2 id="the-traps">The traps</h2>
+<ul>
+<li><strong>Superusers and roles with BYPASSRLS skip every policy.</strong> The application must connect as an ordinary role. Test with that role, not your admin login.</li>
+<li><strong>Set the tenant per transaction.</strong> With a connection pool, a setting made for the whole session can carry over to the next request on that connection. The <code>true</code> in <code>set_config</code> keeps it inside the transaction.</li>
+<li><strong>Fail closed.</strong> The <code>true</code> in <code>current_setting</code> returns nothing instead of an error when no tenant is set, so a query without a tenant sees no rows instead of all of them.</li>
+<li><strong>Views run as their owner.</strong> A view can quietly skip RLS. From Postgres 15, create views with <code>security_invoker = true</code>.</li>
+<li><strong>Index for the policy.</strong> Put <code>tenant_id</code> first in the indexes the common queries use, so the extra filter costs almost nothing.</li>
+</ul>
+<h2 id="prove-it">Prove it</h2>
+<p>Write one test that connects as the application role, sets tenant A, and counts tenant B's rows. The answer must be zero. Then run a query with no tenant set. That must be zero too. Run both on every release.</p>]]></content:encoded></item>
+<item><title>MQTT retained messages and last will: make your dashboard tell the truth</title><link>https://capt-jack-21.github.io/blog/posts/mqtt-retained-messages-and-last-will/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/mqtt-retained-messages-and-last-will/</guid><pubDate>Thu, 14 Sep 2023 09:00:00 +0530</pubDate><description>Two MQTT flags decide whether a dashboard shows a real value, an old value or nothing at all. Here is how retained messages and the last will work, where they bite, and the settings I use.</description><category>IIoT</category><category>MQTT</category><category>MQTT 5</category><category>EMQX</category><category>Mosquitto</category><category>HiveMQ</category><category>device status</category><content:encoded><![CDATA[<p>Open a dashboard and look at a pump. It says <em>online</em> and <em>4.2 kW</em>. Two questions matter more than the numbers: is that value from now, and is the pump really there?</p>
+<p>MQTT gives you two tools to answer them. A <strong>retained message</strong> lets the broker remember the last value on a topic, so a new screen does not start empty. A <strong>last will</strong> lets the broker speak for a device that has gone silent. Used well, they make a dashboard honest. Used carelessly, they make it lie with confidence.</p>
+<p><strong>The rule: retain state, never retain commands, and give every retained value a way to expire.</strong></p>
+<h2 id="what-each-one-does">What each one does</h2>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>What the broker does</th>
+<th>Good for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Retained message</td>
+<td>Keeps the last retained message on each topic and hands it to anyone who subscribes later</td>
+<td>Current state: online or offline, setpoints, the latest reading</td>
+</tr>
+<tr>
+<td>Last will</td>
+<td>Publishes a message the device left with it at connect time, if the device drops off without saying goodbye</td>
+<td>Marking a device offline when its power or network dies</td>
+</tr>
+</tbody>
+</table>
+<p>The broker keeps one retained message per topic, not a history. Each new one replaces the last.</p>
+<p>The will fires when the connection closes without a proper disconnect, or when the device stays silent for about one and a half times its keepalive. A device with a 30 second keepalive is declared gone after roughly 45 seconds.</p>
+<h2 id="the-pattern-that-works">The pattern that works</h2>
+<p>Give each device a status topic, and use both features on it:</p>
+<ol>
+<li>At connect, the device sets its will to <code>offline</code> on <code>site1/pump-07/status</code>, with retain on.</li>
+<li>Once connected, it publishes <code>online</code> to the same topic, also retained.</li>
+<li>If it dies, the broker publishes the will, and the retained value flips to <code>offline</code> for everyone, including screens that open later.</li>
+<li>If it shuts down on purpose, it publishes <code>offline</code> itself before disconnecting, because a clean disconnect throws the will away.</li>
+</ol>
+<h2 id="where-it-bites">Where it bites</h2>
+<p><strong>A dead device keeps its last reading forever.</strong> The retained <code>4.2 kW</code> stays on the broker long after the pump is removed. Anyone who subscribes sees a confident, stale number. To clear a retained message, publish an empty payload with retain on. In MQTT 5, a better fix is a message expiry on the reading, so the broker drops it by itself when it gets too old.</p>
+<p><strong>A retained command replays itself.</strong> Publish <em>open valve 3</em> with retain on, and the controller gets it again every time it reconnects. Picture a reboot at 2 a.m. that opens a valve nobody asked for. Commands are events, not state. Never retain them.</p>
+<p><strong>A short network blip looks like an outage.</strong> The will fires on every drop, so a flaky cellular link makes the status flap between online and offline. MQTT 5 has a will delay: if the device comes back within that window, the will is never sent. One catch: the broker sends the will when the delay ends <em>or</em> the session ends, whichever comes first. With a session expiry of zero, the delay does nothing. Set the session expiry at least as long as the will delay.</p>
+<p><strong>A wildcard subscription floods you on reconnect.</strong> Subscribing to <code>site1/#</code> delivers every retained message under it, all at once. With a persistent session, that burst happens again on every reconnect. MQTT 5 lets a subscriber ask for retained messages only on its first subscribe (retain handling 1), or never (retain handling 2).</p>
+<p><strong>The will cannot say when it happened.</strong> It is written at connect time, so any timestamp inside it is the connect time. Consumers should use the arrival time of the will, not a time inside it.</p>
+<p><strong>Retained messages may not survive a broker restart.</strong> Check how your broker stores them. Mosquitto, for example, only keeps them across a restart when persistence is turned on. EMQX and HiveMQ have their own storage settings for retained messages.</p>
+<h2 id="the-settings-in-code">The settings in code</h2>
+<p>A Node.js device using the <code>mqtt</code> package with MQTT 5:</p>
+<pre><code class="language-js">import mqtt from &quot;mqtt&quot;;
+
+const id = &quot;pump-07&quot;;
+const status = `site1/${id}/status`;
+
+const client = mqtt.connect(&quot;mqtts://broker.example.com&quot;, {
+  clientId: id,
+  protocolVersion: 5,
+  keepalive: 30,                                 // declared gone after about 45 s of silence
+  clean: false,
+  properties: { sessionExpiryInterval: 120 },    // must be at least the will delay
+  will: {
+    topic: status,
+    payload: JSON.stringify({ state: &quot;offline&quot;, reason: &quot;lost&quot; }),
+    qos: 1,
+    retain: true,
+    properties: { willDelayInterval: 20 },       // ride out short blips
+  },
+});
+
+client.on(&quot;connect&quot;, () =&gt; {
+  client.publish(status, JSON.stringify({ state: &quot;online&quot;, ts: Date.now() }), { qos: 1, retain: true });
+});
+
+export function report(kw) {
+  client.publish(`site1/${id}/power`, JSON.stringify({ kw, ts: Date.now() }), {
+    qos: 1,
+    retain: true,
+    properties: { messageExpiryInterval: 300 },  // a 5 minute old reading is not &quot;now&quot;
+  });
+}
+
+export async function shutdown() {
+  // a clean disconnect does not fire the will, so say goodbye ourselves
+  await client.publishAsync(status, JSON.stringify({ state: &quot;offline&quot;, reason: &quot;shutdown&quot; }), { qos: 1, retain: true });
+  await client.endAsync();
+}
+</code></pre>
+<p>Two habits make the consumer side honest too. Put a timestamp in every reading, so a screen can grey out a value that is older than it should be. And keep commands on their own topics, with retain off.</p>
+<h2 id="trade-offs">Trade-offs</h2>
+<ul>
+<li><strong>Expiry needs MQTT 5</strong> on both the device and the broker. On MQTT 3.1.1 you have to clear stale values yourself, or let consumers judge age from the timestamp.</li>
+<li><strong>A longer will delay means a slower alarm.</strong> Twenty seconds hides blips but also delays the real outage by twenty seconds. Pick it per device type: a vehicle on cellular needs more slack than a meter on Ethernet.</li>
+<li><strong>Retained state is a convenience, not a database.</strong> The broker holds the latest value. History belongs in your time-series store.</li>
+</ul>
+<h2 id="when-a-dashboard-looks-wrong-check-this-first">When a dashboard looks wrong, check this first</h2>
+<ol>
+<li>Is the value retained, and how old is its timestamp?</li>
+<li>Did the device publish <code>offline</code> before a planned shutdown?</li>
+<li>Is the will delay longer than the session expiry allows?</li>
+<li>Is anything on a command topic retained?</li>
+</ol>
+<p>Most "the dashboard is lying" problems with MQTT come down to one of these four.</p>]]></content:encoded></item>
+<item><title>Lab notes: an ESP32 boot counter that survives reboots</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-an-esp32-boot-counter-that-survives-reboots/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-an-esp32-boot-counter-that-survives-reboots/</guid><pubDate>Thu, 06 Jul 2023 09:00:00 +0530</pubDate><description>A sequence number starts again at zero every time a device reboots. A boot counter kept in flash tells the platform a restart from a replay, and it takes a dozen lines of ESP-IDF code.</description><category>Robotics / Embedded</category><category>ESP32</category><category>ESP-IDF</category><category>NVS</category><category>firmware</category><category>sequence numbers</category><category>telemetry</category><content:encoded><![CDATA[<p>A device that numbers its messages 1, 2, 3 has a problem the moment it reboots: it starts again at 1. To the platform, message 1 after a reboot looks just like an old message 1 arriving late.</p>
+<p>The fix is a second number that only goes up: a <strong>boot counter</strong>. Every message carries both, as <em>(boot, sequence)</em>. The sequence lives in memory and starts at zero. The boot counter lives in flash and goes up by one on every start. Together they never repeat.</p>
+<h2 id="keeping-it-in-flash">Keeping it in flash</h2>
+<p>On an ESP32, the place for this is NVS, the small key-value store in flash that survives power loss. With ESP-IDF:</p>
+<pre><code class="language-c">#include &quot;nvs_flash.h&quot;
+#include &quot;nvs.h&quot;
+
+uint32_t next_boot_number(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());   // note: this also wipes the counter
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open(&quot;telemetry&quot;, NVS_READWRITE, &amp;h));
+    uint32_t boot = 0;
+    nvs_get_u32(h, &quot;boot&quot;, &amp;boot);            // stays 0 on the very first boot
+    boot++;
+    ESP_ERROR_CHECK(nvs_set_u32(h, &quot;boot&quot;, boot));
+    ESP_ERROR_CHECK(nvs_commit(h));
+    nvs_close(h);
+    return boot;
+}
+</code></pre>
+<p>Call it once at startup, keep the result, and send it with every message.</p>
+<h2 id="things-i-learned-the-hard-way">Things I learned the hard way</h2>
+<ul>
+<li><strong>Write once per boot, never per message.</strong> Flash wears out. NVS spreads the writes around, but writing on every message still eats into the chip's life for no reason.</li>
+<li><strong>RTC memory is not enough.</strong> It survives deep sleep but not a power cut. NVS survives both.</li>
+<li><strong>An erase resets the counter.</strong> The fallback above wipes NVS, and so does a full flash erase when you reflash. The counter drops back to 1, and the platform sees a boot number going backwards. Decide what that means on the platform side: I treat it as the start of a new life for the device, and log it, rather than throwing its messages away as stale.</li>
+</ul>
+<p>For what the platform does with these two numbers, see <a href="../out-of-order-events-and-the-digital-twin/">Out-of-order events quietly corrupt your digital twin</a>.</p>]]></content:encoded></item>
+<item><title>AWS IoT Core provisioning, part 1: how a device gets its identity</title><link>https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity/</guid><pubDate>Wed, 22 Mar 2023 09:00:00 +0530</pubDate><description>Before a device can send a single reading to AWS IoT Core, it needs a certificate, a policy and a name. There are six ways to get there. This post maps them out and shows which one fits which kind of fleet.</description><category>IIoT</category><category>AWS IoT Core</category><category>provisioning</category><category>X.509</category><category>fleet provisioning</category><category>JITP</category><category>security</category><content:encoded><![CDATA[<p>A new device in a box knows nothing. It does not know which account it belongs to, what it is called, or what it is allowed to do. Before it can send its first reading to AWS IoT Core, three things have to exist:</p>
+<ul>
+<li><strong>A certificate</strong>, with a private key that only the device holds. This is how the device proves who it is.</li>
+<li><strong>A policy</strong> attached to that certificate. This says which topics it may publish and subscribe to.</li>
+<li><strong>A thing</strong> in the registry, usually. This is the device's name and record on the AWS side.</li>
+</ul>
+<p>Provisioning is how those three get created and tied together. AWS offers several ways to do it, and the right one depends on a single question: <strong>who can be trusted to vouch for the device, and when?</strong></p>
+<p>This is part 1 of a series. Here I map out all the methods side by side. The later parts go through them one at a time.</p>
+<h2 id="the-six-methods">The six methods</h2>
+<p><strong>1. One device at a time.</strong> You create a certificate and key in the console or with the CLI, attach a policy, create a thing, and copy the files onto the device. It is the simplest way to learn and a poor way to build a product, because the private key was made somewhere other than the device and then moved.</p>
+<p><strong>2. Bulk registration.</strong> You give AWS a provisioning template and a file in S3 with one line per device, and it registers them all in one task. It suits a factory that already knows every device's details before shipping.</p>
+<p><strong>3. Just-in-time provisioning (JITP).</strong> You register your own certificate authority (CA) with AWS IoT and attach a provisioning template to it. Each device ships with a certificate signed by your CA. The first time a device connects, AWS sees a certificate it has never met, checks that your CA signed it, and creates the thing, activates the certificate and attaches the policy from the template. That first connection is dropped, so the device has to reconnect.</p>
+<p><strong>4. Just-in-time registration (JITR).</strong> Like JITP, but instead of a template, AWS registers the certificate as pending and announces it on a special topic. Your own code, usually a Lambda function, decides whether to activate it and what to create. More work, but you get to run any check you like.</p>
+<p><strong>5. Fleet provisioning by claim.</strong> Every device ships with the same <em>claim</em> certificate, which can do almost nothing except ask for a real identity. On first boot, the device asks AWS IoT over MQTT for a new certificate, then asks a provisioning template to register it. A pre-provisioning hook, a Lambda function, can check the request (for example, against a list of serial numbers) before AWS says yes. The device then reconnects with its own certificate.</p>
+<p><strong>6. Fleet provisioning by trusted user.</strong> An installer with an app and AWS credentials asks for a temporary claim certificate that only lasts a few minutes, and hands it to the device during setup. From there the flow is the same as method 5.</p>
+<h2 id="side-by-side">Side by side</h2>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Who makes the device key</th>
+<th>Needs your own CA</th>
+<th>Best fit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One at a time</td>
+<td>You, then copy it over</td>
+<td>No</td>
+<td>Learning, a handful of devices</td>
+</tr>
+<tr>
+<td>Bulk registration</td>
+<td>Factory or you</td>
+<td>Optional</td>
+<td>A known batch, registered before shipping</td>
+</tr>
+<tr>
+<td>JITP</td>
+<td>The factory, signed by your CA</td>
+<td>Yes</td>
+<td>Large fleets with a secure manufacturing line</td>
+</tr>
+<tr>
+<td>JITR</td>
+<td>The factory, signed by your CA</td>
+<td>Yes</td>
+<td>Same, when activation needs your own checks</td>
+</tr>
+<tr>
+<td>Fleet by claim</td>
+<td>The device, on first boot</td>
+<td>No</td>
+<td>Devices that cannot get a unique key in the factory</td>
+</tr>
+<tr>
+<td>Fleet by trusted user</td>
+<td>The device, during setup</td>
+<td>No</td>
+<td>Devices set up on site by an installer with a phone</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-i-look-for-when-choosing">What I look for when choosing</h2>
+<p><strong>Where is the private key born?</strong> The best answer is on the device, and it never leaves. With fleet provisioning, the device can send a certificate signing request, so AWS signs a key it never sees. With JITP and JITR, that depends on how the factory makes the key.</p>
+<p><strong>What does a stolen device give away?</strong> With a claim certificate, every device ships the same secret. Keep its policy as narrow as possible, check each request in a pre-provisioning hook, and be ready to replace the claim if it leaks. With a CA-signed certificate per device, a stolen device gives away one identity, which you can revoke.</p>
+<p><strong>Who is around at first boot?</strong> A factory line, an installer with a phone, or nobody at all? That decides between bulk, trusted user and claim.</p>
+<p><strong>Do you run a CA?</strong> JITP and JITR need one, and running a CA well is real work: protecting its key, rotating it, revoking certificates. If you do not want that job, fleet provisioning lets AWS issue the certificates.</p>
+<h2 id="questions-to-answer-before-you-pick">Questions to answer before you pick</h2>
+<ol>
+<li>Can each device get its own key and certificate in the factory?</li>
+<li>Who, or what, is present when the device first powers on?</li>
+<li>What should happen to a device that is stolen or cloned?</li>
+<li>Will you run your own CA, or let AWS issue the certificates?</li>
+</ol>
+<p>Most fleets land on JITP when the factory can do the work, and on fleet provisioning when it cannot. Part 2 goes through fleet provisioning by claim from start to finish.</p>]]></content:encoded></item>
 <item><title>Out-of-order events quietly corrupt your digital twin</title><link>https://capt-jack-21.github.io/blog/posts/out-of-order-events-and-the-digital-twin/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/out-of-order-events-and-the-digital-twin/</guid><pubDate>Sun, 05 May 2019 09:00:00 +0530</pubDate><description>In an autoclave or a telematics unit, the order of events is part of what they mean. A counter beside the timestamp is how the platform knows what really happened.</description><category>IIoT</category><category>digital twin</category><category>event ordering</category><category>sequence numbers</category><category>MQTT</category><category>telematics</category><category>autoclave</category><content:encoded><![CDATA[<p>Some events only make sense in order. Take an industrial autoclave that cures composite parts. The part goes through a controlled profile of temperature, pressure and vacuum: ramp, dwell, cool. A digital twin follows those stages and decides what is true about the part right now. If "cool" is processed before "dwell", the twin has the cure going backwards, and every decision built on that state (an alert, a quality release, a batch record) is built on something that did not happen.</p>
 <p>A telematics unit has the same weakness. "Ignition off" processed ahead of the last position report ends the trip early. A harsh-braking event that lands after the trip closed gets attached to the wrong journey.</p>
 <p>The rule that follows: <strong>for these systems, the order of events is part of the data, and the platform has to be able to prove it.</strong></p>

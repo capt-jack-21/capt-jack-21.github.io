@@ -91,4 +91,55 @@
 <li>Was a value stale, or missing its unit?</li>
 <li>Does the evaluation set cover this kind of question?</li>
 </ol>]]></content:encoded></item>
+<item><title>Teach your agent&#x27;s tools to say &quot;I don&#x27;t know&quot;</title><link>https://capt-jack-21.github.io/blog/posts/agent-tools-should-say-i-dont-know/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/agent-tools-should-say-i-dont-know/</guid><pubDate>Tue, 20 Aug 2024 09:00:00 +0530</pubDate><description>When a tool returns an empty list, an AI agent fills the gap with a guess. Tools that report what they could not find are the cheapest guardrail you can add.</description><category>Agentic AI</category><category>agents</category><category>tool use</category><category>Claude</category><category>grounding</category><category>evals</category><category>building automation</category><content:encoded><![CDATA[<p>An operator asks a building agent: <em>"Any alarms on AHU-3?"</em> The agent calls a tool, the tool returns an empty list, and the agent answers: <em>"No, AHU-3 has no active alarms."</em></p>
+<p>The answer sounds right. It is wrong. The point is named <code>AHU-03</code> in the system, so the tool found nothing to look at. An empty list meant <em>"I don't know"</em>, and the model read it as <em>"all clear"</em>.</p>
+<p><strong>The tool decides what is true. The model decides how to say it.</strong> So the tool has to be honest about what it could not find.</p>
+<h2 id="return-a-status-not-just-data">Return a status, not just data</h2>
+<p>Instead of <code>[]</code>, the tool returns why it is empty:</p>
+<pre><code class="language-json">{
+  &quot;status&quot;: &quot;not_found&quot;,
+  &quot;asked_for&quot;: &quot;AHU-3&quot;,
+  &quot;reason&quot;: &quot;no equipment with that name&quot;,
+  &quot;near_matches&quot;: [&quot;AHU-03&quot;]
+}
+</code></pre>
+<p>Now the agent can say what really happened, or try again with <code>AHU-03</code>.</p>
+<p>A small set of statuses covers most cases:</p>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ok</code></td>
+<td>Found it, here is the data</td>
+</tr>
+<tr>
+<td><code>not_found</code></td>
+<td>Nothing by that name or in that range</td>
+</tr>
+<tr>
+<td><code>stale</code></td>
+<td>Found it, but the last value is old, with its age</td>
+</tr>
+<tr>
+<td><code>no_access</code></td>
+<td>It exists, but this user may not see it</td>
+</tr>
+<tr>
+<td><code>partial</code></td>
+<td>Some sources answered and some did not</td>
+</tr>
+</tbody>
+</table>
+<h2 id="back-it-up-in-two-places">Back it up in two places</h2>
+<ul>
+<li><strong>In the instructions:</strong> if a tool says <code>not_found</code>, <code>stale</code> or <code>partial</code>, say so plainly and never fill the gap with an assumption.</li>
+<li><strong>In the evals:</strong> write test cases where the data is missing on purpose, and fail any answer that sounds sure of itself. A guardrail you never test is a hope.</li>
+</ul>
+<h2 id="why-it-matters">Why it matters</h2>
+<p>A wrong answer from an agent costs more than no answer, because people act on it. Making every tool report what it could not do takes an afternoon. It removes a whole class of confident wrong answers before anyone has to write a clever prompt.</p>]]></content:encoded></item>
 </channel></rss>
