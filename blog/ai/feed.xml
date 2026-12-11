@@ -112,6 +112,69 @@
 <li>Was a value stale, or missing its unit?</li>
 <li>Does the evaluation set cover this kind of question?</li>
 </ol>]]></content:encoded></item>
+<item><title>Make the agent cite the point it read</title><link>https://capt-jack-21.github.io/blog/posts/make-the-agent-cite-the-point-it-read/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/make-the-agent-cite-the-point-it-read/</guid><pubDate>Wed, 12 Nov 2025 09:00:00 +0530</pubDate><description>An operations agent that says &quot;the chiller supply is 6.8 °C&quot; sounds confident whether it read that number or made it up. Give every tool result an id, make the answer cite it, and check the numbers before anyone sees them.</description><category>Agentic AI</category><category>agents</category><category>grounding</category><category>citations</category><category>guardrails</category><category>tool design</category><category>smart buildings</category><content:encoded><![CDATA[<p>Think of a site engineer reporting to a manager. "The chiller is fine" is an opinion. "Supply water was 6.8 °C at 10:40, on the BMS trend for CH-1" is a fact you can check. Good engineers report the second way without being asked. An agent has to be made to.</p>
+<p><strong>Every number in an agent's answer should point to the tool result it came from, and a check should reject any number that doesn't.</strong></p>
+<h2 id="the-problem">The problem</h2>
+<p>Language models are fluent with numbers. Ask about a building and the answer will contain values, units and times, nicely written. Most will be right. Some will be from a different point, a different hour, or nowhere at all. Nothing in the text tells the reader which is which.</p>
+<h2 id="step-1-give-every-reading-an-id">Step 1: give every reading an id</h2>
+<p>Tool results should be small, labelled and easy to point at.</p>
+<pre><code class="language-json">{
+  &quot;results&quot;: [
+    { &quot;ref&quot;: &quot;r1&quot;, &quot;point&quot;: &quot;CH-1 chilled water supply temp&quot;, &quot;value&quot;: 6.8, &quot;unit&quot;: &quot;°C&quot;,
+      &quot;at&quot;: &quot;2025-11-12T10:40:00+05:30&quot;, &quot;source&quot;: &quot;bms&quot; },
+    { &quot;ref&quot;: &quot;r2&quot;, &quot;point&quot;: &quot;CH-1 chilled water return temp&quot;, &quot;value&quot;: 12.1, &quot;unit&quot;: &quot;°C&quot;,
+      &quot;at&quot;: &quot;2025-11-12T10:40:00+05:30&quot;, &quot;source&quot;: &quot;bms&quot; }
+  ]
+}
+</code></pre>
+<p>The <code>ref</code> is short on purpose, so it costs almost nothing to cite. The full point name, unit and time go with every value, so the model never has to guess which reading it is looking at.</p>
+<h2 id="step-2-ask-for-citations-in-a-fixed-form">Step 2: ask for citations in a fixed form</h2>
+<p>In the system prompt, keep it to one rule and one example:</p>
+<blockquote>
+<p>Every number you state about the site must be followed by the ref of the result it came from, like <code>6.8 °C [r1]</code>. If no result supports a number, don't state it. Say what you would need to look up instead.</p>
+</blockquote>
+<p>A fixed form matters more than clever wording, because it makes the next step possible.</p>
+<h2 id="step-3-check-before-anyone-reads-it">Step 3: check before anyone reads it</h2>
+<p>A small function compares the answer with the results the tools actually returned during that conversation.</p>
+<pre><code class="language-python">import re
+
+CITED = re.compile(r&quot;(-?\d+(?:\.\d+)?)\s*(?:°C|%|kW|kWh|Pa|ppm)?\s*\[(r\d+)\]&quot;)
+
+def check(answer: str, results: dict[str, dict]) -&gt; list[str]:
+    problems = []
+    for ref in set(re.findall(r&quot;\[(r\d+)\]&quot;, answer)):
+        if ref not in results:
+            problems.append(f&quot;{ref} was never returned by a tool&quot;)
+    for num, ref in CITED.findall(answer):
+        r = results.get(ref)
+        if r is None:
+            continue
+        decimals = len(num.split(&quot;.&quot;)[1]) if &quot;.&quot; in num else 0
+        if abs(float(num) - r[&quot;value&quot;]) &gt; 0.5 * 10 ** -decimals:
+            problems.append(f&quot;{num} does not match {ref} ({r['value']} {r['unit']})&quot;)
+    uncited = re.sub(r&quot;\[(r\d+)\]|\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}&quot;, &quot;&quot;, CITED.sub(&quot;&quot;, answer))
+    if re.search(r&quot;\d+(?:\.\d+)?\s*(?:°C|%|kW|kWh|Pa|ppm)&quot;, uncited):
+        problems.append(&quot;a measured value has no citation&quot;)
+    return problems
+</code></pre>
+<p>The tolerance follows the rounding. If the answer says 7 and the reading is 6.8, that passes. If it says 7.3, it fails.</p>
+<p>If the check finds problems, don't show the answer. Send the problems back to the model and ask it to fix them, once. If the second answer still fails, show the person the raw results with a short note, rather than a confident paragraph that might be wrong.</p>
+<h2 id="step-4-let-the-reader-follow-the-trail">Step 4: let the reader follow the trail</h2>
+<p>In the interface, turn each <code>[r1]</code> into a small link that shows the point, value and time. People rarely click them. But knowing they could changes how much they trust the answer, and the first time an answer looks odd, the trail is right there.</p>
+<h2 id="what-this-doesnt-catch">What this doesn't catch</h2>
+<ul>
+<li><strong>A right number used the wrong way.</strong> The agent can cite the return temperature and call it the supply. Clear point names in the results help a lot here.</li>
+<li><strong>Sums and averages the model works out itself.</strong> Better to give it a tool that does the arithmetic and returns the result with its own ref.</li>
+<li><strong>Stale data.</strong> A cited reading from last week is still cited. Put the time in every result, and have tools say when data is older than expected, as in <a href="../agent-tools-should-say-i-dont-know/">teaching your agent's tools to say "I don't know"</a>.</li>
+</ul>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>Give every tool result a short id and its full context: point, value, unit, time and source.</li>
+<li>Ask for citations in one fixed form, so a plain function can check them.</li>
+<li>Check the numbers against what the tools really returned, and don't show an answer that fails.</li>
+<li>Let the agent do arithmetic through tools, not in its head, so every number has somewhere to point.</li>
+<li>Citations make wrong answers easy to spot. They don't make the agent right, so keep the results clear and current.</li>
+</ul>]]></content:encoded></item>
 <item><title>Governing an operations agent: approvals, audit trail and least privilege</title><link>https://capt-jack-21.github.io/blog/posts/governing-an-operations-agent-approvals-audit-trail-and-least-privilege/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/governing-an-operations-agent-approvals-audit-trail-and-least-privilege/</guid><pubDate>Tue, 23 Sep 2025 09:00:00 +0530</pubDate><description>An agent that can read a building is a search tool. An agent that can change a setpoint is a colleague with a key. Here is how to give it the key without losing sleep.</description><category>Agentic AI</category><category>agents</category><category>governance</category><category>approvals</category><category>audit</category><category>least privilege</category><category>smart buildings</category><content:encoded><![CDATA[<p>Think of a new facilities technician on their first week. They can walk every floor and read every gauge. They can't open the plant room on their own, every job they do goes in the logbook, and anything unusual needs a supervisor to sign it off. Nobody thinks this is a lack of trust. It is just how you let someone useful near expensive equipment.</p>
 <p>An operations agent deserves exactly the same treatment.</p>
 <p><strong>Let the agent read almost anything, let it change a few things with a person's yes, and write every action down.</strong></p>

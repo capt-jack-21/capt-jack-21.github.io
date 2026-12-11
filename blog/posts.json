@@ -40,6 +40,16 @@
   "placeholder": false
  },
  {
+  "slug": "make-the-agent-cite-the-point-it-read",
+  "title": "Make the agent cite the point it read",
+  "theme": "ai",
+  "themeName": "Agentic AI",
+  "color": "#ffd400",
+  "type": "Problem solved",
+  "mins": 4,
+  "placeholder": false
+ },
+ {
   "slug": "governing-an-operations-agent-approvals-audit-trail-and-least-privilege",
   "title": "Governing an operations agent: approvals, audit trail and least privilege",
   "theme": "ai",
@@ -70,6 +80,16 @@
   "placeholder": false
  },
  {
+  "slug": "fewer-databases-smaller-bill-consolidating-time-series-stores",
+  "title": "Fewer databases, smaller bill: consolidating time-series stores",
+  "theme": "arch",
+  "themeName": "Software Architecture",
+  "color": "#ffd400",
+  "type": "Decision record",
+  "mins": 4,
+  "placeholder": false
+ },
+ {
   "slug": "late-data-and-continuous-aggregates-in-timescaledb",
   "title": "Late data and continuous aggregates in TimescaleDB",
   "theme": "arch",
@@ -97,6 +117,16 @@
   "color": "#ffd400",
   "type": "Opinion",
   "mins": 2,
+  "placeholder": false
+ },
+ {
+  "slug": "lab-notes-esp-now-or-wi-fi-for-a-field-sensor",
+  "title": "Lab notes: ESP-NOW or Wi-Fi for a field sensor?",
+  "theme": "robotics",
+  "themeName": "Robotics / Embedded",
+  "color": "#ffd400",
+  "type": "Lab notes",
+  "mins": 4,
   "placeholder": false
  },
  {

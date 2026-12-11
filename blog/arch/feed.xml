@@ -48,6 +48,101 @@
 </ul>
 <h2 id="when-i-would-choose-otherwise">When I would choose otherwise</h2>
 <p>If the platform only ever needs metrics with labels, nobody joins them to business data, and the write rate is far beyond what a tuned Postgres node handles, a dedicated time-series database is the simpler answer. For platforms where the value is in the joins, Postgres wins.</p>]]></content:encoded></item>
+<item><title>Fewer databases, smaller bill: consolidating time-series stores</title><link>https://capt-jack-21.github.io/blog/posts/fewer-databases-smaller-bill-consolidating-time-series-stores/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/fewer-databases-smaller-bill-consolidating-time-series-stores/</guid><pubDate>Tue, 21 Jan 2025 09:00:00 +0530</pubDate><description>Platforms tend to collect databases the way kitchens collect gadgets. Folding your time-series stores into one well-run Postgres cuts the bill, and the bigger saving is the work you stop doing.</description><category>Software Architecture</category><category>TimescaleDB</category><category>PostgreSQL</category><category>cloud cost</category><category>consolidation</category><category>architecture</category><content:encoded><![CDATA[<p>Think of a kitchen where every new dish came with its own appliance. A bread maker, a rice cooker, a yoghurt maker, a slow cooker. Each one made sense on the day it was bought. Now the counter is full, half of them need descaling, and you pay for the space whether you cook or not.</p>
+<p>Platforms grow the same way. One team picks a time-series database for telemetry. Another keeps metadata in Postgres. A third adds a separate store for alarms, and someone puts a cache in front of all of it. Each choice was reasonable. Together they cost far more than they should.</p>
+<p><strong>If your data fits in one well-run Postgres with TimescaleDB, keep it in one. Split only when a workload really needs its own home.</strong></p>
+<h2 id="where-the-money-actually-goes">Where the money actually goes</h2>
+<p>The storage line on the bill is rarely the problem. These are.</p>
+<table>
+<thead>
+<tr>
+<th>Cost</th>
+<th>Why it multiplies</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Minimum instance size</td>
+<td>Every managed database has a floor you pay even when it is idle</td>
+</tr>
+<tr>
+<td>High availability</td>
+<td>Each store needs its own standby, so every database is paid for twice</td>
+</tr>
+<tr>
+<td>Backups and restores</td>
+<td>Each one has its own schedule, retention and restore drill, or none at all</td>
+</tr>
+<tr>
+<td>Moving data between them</td>
+<td>Sync jobs, queues and network transfer to join data that lives apart</td>
+</tr>
+<tr>
+<td>People's time</td>
+<td>Upgrades, alerts, tuning and security patches, once per engine</td>
+</tr>
+</tbody>
+</table>
+<p>The last row is the one teams underestimate. Two database engines means two sets of skills, two upgrade calendars and two kinds of 2 am incident.</p>
+<h2 id="what-one-store-gives-you">What one store gives you</h2>
+<ul>
+<li><strong>Joins instead of sync jobs.</strong> Readings, devices, sites and tenants sit side by side, so a dashboard query is one SQL statement, not a pipeline.</li>
+<li><strong>One backup, one restore test, one standby.</strong></li>
+<li><strong>One security model.</strong> Row-level security keeps tenants apart in one place (see <a href="../one-policy-that-keeps-tenants-apart-postgres-row-level-security/">one policy that keeps tenants apart</a>).</li>
+<li><strong>Compression where it counts.</strong> Old readings shrink a lot with <a href="../timescaledb-compression-choosing-segment-and-order-columns/">the right segment and order columns</a>, which takes care of most of the storage worry.</li>
+</ul>
+<h2 id="how-to-move-without-a-big-bang">How to move without a big bang</h2>
+<ol>
+<li><strong>Make a list.</strong> Every store, what it holds, who reads it, how big it is and what it costs each month.</li>
+<li><strong>Pick the first one to fold in.</strong> Choose the one with the most joins to Postgres data. That is where you win back the most work.</li>
+<li><strong>Write to both.</strong> New data goes to the old store and the new hypertable at the same time.</li>
+<li><strong>Backfill history</strong>, then refresh any rollups over that range.</li>
+<li><strong>Compare.</strong> Run the same questions against both for a week. Counts per day, sums per device, the first and last reading. Any difference gets explained before you move on.</li>
+<li><strong>Move the readers</strong>, one service at a time, behind a setting you can flip back.</li>
+<li><strong>Stop writing to the old store, keep it read-only for a few weeks, then switch it off.</strong></li>
+</ol>
+<p>Then pick the next one. Doing them one by one is slower on paper and much faster in practice, because each move teaches you something for the next.</p>
+<h2 id="the-risks-and-what-to-do-about-them">The risks, and what to do about them</h2>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>What helps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One heavy query slows everyone</td>
+<td>Statement timeouts, a connection pooler, and a read replica for reports and exports</td>
+</tr>
+<tr>
+<td>A bigger blast radius</td>
+<td>Tested restores, a standby in another zone, and alerts on replication lag</td>
+</tr>
+<tr>
+<td>Upgrades touch everything at once</td>
+<td>Upgrade a copy first and replay real queries against it</td>
+</tr>
+<tr>
+<td>Teams step on each other's tables</td>
+<td>One schema per service and clear ownership of each one</td>
+</tr>
+</tbody>
+</table>
+<h2 id="when-not-to-consolidate">When not to consolidate</h2>
+<ul>
+<li>A workload with very different needs, like full-text search over logs or a huge analytical scan engine.</li>
+<li>Data that rules or a customer contract say must live apart.</li>
+<li>A store that a separate team owns end to end and runs well. Merging it saves money and costs goodwill.</li>
+</ul>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>The bill grows with the number of databases, not just the amount of data. Count the standbys, backups and people's time, not only storage.</li>
+<li>Joins are the quiet reason to consolidate. Every sync job you delete is one less thing that can break at night.</li>
+<li>Move one store at a time, write to both, compare, then switch the readers.</li>
+<li>Plan for the noisy neighbour from day one with timeouts, a pooler and a replica for heavy reads.</li>
+<li>Some data really does need its own home. Consolidate by default, not by rule.</li>
+</ul>]]></content:encoded></item>
 <item><title>Late data and continuous aggregates in TimescaleDB</title><link>https://capt-jack-21.github.io/blog/posts/late-data-and-continuous-aggregates-in-timescaledb/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/late-data-and-continuous-aggregates-in-timescaledb/</guid><pubDate>Tue, 19 Nov 2024 09:00:00 +0530</pubDate><description>Your hourly rollup said one thing yesterday and the raw data says another today. Usually it is late data landing outside the refresh window. Here is how to measure it and size the window properly.</description><category>Software Architecture</category><category>TimescaleDB</category><category>continuous aggregates</category><category>late data</category><category>PostgreSQL</category><category>time-series</category><content:encoded><![CDATA[<p>Think of a shop that closes its books every evening. A delivery note for Monday turns up on Thursday. If the shop never reopens Monday's books, Monday's total is wrong forever, and nobody will know unless they add up the receipts by hand.</p>
 <p>Continuous aggregates in TimescaleDB work the same way. A policy refreshes a window of time on a schedule. Data that arrives late and lands outside that window doesn't make it into the rollup until something refreshes that range again.</p>
 <p><strong>Measure how late your data really arrives, then make the refresh window cover it.</strong></p>

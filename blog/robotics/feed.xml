@@ -85,6 +85,112 @@ bool debounce(debounce_t *d, bool raw, uint8_t needed)
 <p>This is a working prototype, not a certified safety system. It was tested on a bench with one pump.</p>
 <h2 id="read-the-code">Read the code</h2>
 <p>Firmware for both nodes, the ESP-NOW protocol and the HMI are open source under the MIT licence at github.com/capt-jack-21/pumpsentinel. Built with ESP-IDF, FreeRTOS, ESP-NOW, LVGL v8, an Isolation Forest and an n8n webhook.</p>]]></content:encoded></item>
+<item><title>Lab notes: ESP-NOW or Wi-Fi for a field sensor?</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-esp-now-or-wi-fi-for-a-field-sensor/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-esp-now-or-wi-fi-for-a-field-sensor/</guid><pubDate>Tue, 16 Jul 2024 09:00:00 +0530</pubDate><description>A battery sensor that wakes, sends one reading and sleeps spends most of its energy joining Wi-Fi. ESP-NOW skips the joining. Here is when that trade is worth it, and the catches that come with it.</description><category>Robotics / Embedded</category><category>ESP32</category><category>ESP-NOW</category><category>Wi-Fi</category><category>battery</category><category>low power</category><category>firmware</category><content:encoded><![CDATA[<p>Picture two ways to pass a note across a field. You can walk to the farmhouse, knock, wait to be let in, find the right person and hand it over. Or you can shout it to someone standing at the gate, who already knows where it goes.</p>
+<p>That is Wi-Fi against ESP-NOW for a small battery sensor.</p>
+<p><strong>For a sensor that wakes, sends a few bytes and sleeps, use ESP-NOW to a gateway. Use Wi-Fi when the device needs to talk to the internet itself.</strong></p>
+<h2 id="where-the-battery-goes">Where the battery goes</h2>
+<p>A sleeping ESP32 draws very little. The cost is in the time the radio is on. With Wi-Fi, every wake means scanning, joining the network, getting an address, often a TLS handshake and then the actual message. That can keep the radio busy for a second or more. The reading itself is a tiny part of it.</p>
+<p>ESP-NOW has no joining. The ESP32 wakes, turns on the radio on a known channel, sends one frame to a known address and goes back to sleep. The radio is on for a small fraction of the time.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Wi-Fi</th>
+<th>ESP-NOW</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Joining a network</td>
+<td>Every wake, unless you keep the connection up</td>
+<td>None</td>
+</tr>
+<tr>
+<td>Radio time per reading</td>
+<td>Long</td>
+<td>Short</td>
+</tr>
+<tr>
+<td>Talks to the internet</td>
+<td>Directly</td>
+<td>Only through a gateway</td>
+</tr>
+<tr>
+<td>Message size</td>
+<td>Whatever you need</td>
+<td>Small frames</td>
+</tr>
+<tr>
+<td>Delivery confirmation</td>
+<td>From your server, if you ask for it</td>
+<td>Only that the next radio heard it</td>
+</tr>
+<tr>
+<td>Setup</td>
+<td>SSID and password</td>
+<td>Gateway address and channel</td>
+</tr>
+</tbody>
+</table>
+<h2 id="a-minimal-sender">A minimal sender</h2>
+<pre><code class="language-c">#include &lt;string.h&gt;
+#include &quot;esp_now.h&quot;
+#include &quot;esp_wifi.h&quot;
+#include &quot;nvs_flash.h&quot;
+
+#define GATEWAY_CHANNEL 6
+static const uint8_t GATEWAY[6] = {0x24, 0x6F, 0x28, 0xAA, 0xBB, 0xCC};
+
+typedef struct __attribute__((packed)) {
+    uint32_t seq;        /* from a counter kept in NVS */
+    int16_t  temp_c10;   /* 21.5 °C is sent as 215 */
+    uint16_t batt_mv;
+} reading_t;
+
+void send_reading(uint32_t seq, int16_t temp_c10, uint16_t batt_mv)
+{
+    nvs_flash_init();
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    esp_wifi_init(&amp;cfg);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    esp_wifi_start();
+    esp_wifi_set_channel(GATEWAY_CHANNEL, WIFI_SECOND_CHAN_NONE);
+
+    esp_now_init();
+    esp_now_peer_info_t peer = {0};
+    memcpy(peer.peer_addr, GATEWAY, 6);
+    peer.channel = GATEWAY_CHANNEL;
+    peer.ifidx = WIFI_IF_STA;
+    esp_now_add_peer(&amp;peer);
+
+    reading_t r = { .seq = seq, .temp_c10 = temp_c10, .batt_mv = batt_mv };
+    esp_now_send(GATEWAY, (const uint8_t *)&amp;r, sizeof r);
+}
+</code></pre>
+<p>Keep the payload packed and small, and send integers rather than text. The sequence number comes from a counter that survives deep sleep, like the one in <a href="../lab-notes-an-esp32-boot-counter-that-survives-reboots/">an ESP32 boot counter that survives reboots</a>. The gateway uses it to spot gaps and duplicates.</p>
+<p>Register a send callback as well. It tells you whether the gateway's radio heard the frame, which is useful for retries.</p>
+<h2 id="the-catches">The catches</h2>
+<p><strong>The channel has to match.</strong> The gateway is usually also connected to Wi-Fi, and one radio can only sit on one channel. So the gateway follows the router's channel, and every sensor has to send on that same channel. If someone changes the router's channel, the sensors go quiet. Either fix the router's channel, or have sensors try the other channels when they stop hearing back.</p>
+<p><strong>"Sent" is not "stored".</strong> The confirmation only means the gateway's radio received the frame. The gateway can still crash before passing it on. If every reading matters, have the gateway number what it forwards and let the cloud notice gaps in the sequence.</p>
+<p><strong>Small frames.</strong> ESP-NOW frames are small. Fine for a reading, not for a log file or a firmware update.</p>
+<p><strong>A limited peer list.</strong> Each device can only keep a limited number of paired peers, fewer with encryption on. A gateway serving many sensors should accept frames from any sender and check them itself.</p>
+<p><strong>Encryption is optional.</strong> It is off unless you set keys. If the data matters, turn it on, or sign the payload.</p>
+<h2 id="when-wi-fi-is-the-better-choice">When Wi-Fi is the better choice</h2>
+<ul>
+<li>The device is mains powered, so the cost of joining doesn't matter.</li>
+<li>It needs to reach a cloud service directly, for example for its own certificate and identity.</li>
+<li>It sends large data, or receives firmware updates often.</li>
+<li>There is no sensible place for a gateway.</li>
+</ul>
+<p>You can also make Wi-Fi cheaper: a static address, a saved channel and access point, and keeping the TLS session short. That narrows the gap, but it does not close it.</p>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>On a battery sensor, joining Wi-Fi often costs more energy than sending the reading. ESP-NOW skips that part.</li>
+<li>Every sensor must send on the gateway's channel, and the gateway follows the router. Plan for that channel changing.</li>
+<li>A send confirmation only means the next radio heard it. Use a sequence number to find out what really arrived.</li>
+<li>Keep payloads small and packed. ESP-NOW is for readings, not files.</li>
+<li>If the device has power and needs the internet directly, plain Wi-Fi is simpler.</li>
+</ul>]]></content:encoded></item>
 <item><title>Lab notes: an ESP32 boot counter that survives reboots</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-an-esp32-boot-counter-that-survives-reboots/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-an-esp32-boot-counter-that-survives-reboots/</guid><pubDate>Thu, 06 Jul 2023 09:00:00 +0530</pubDate><description>A sequence number starts again at zero every time a device reboots. A boot counter kept in flash tells the platform a restart from a replay, and it takes a dozen lines of ESP-IDF code.</description><category>Robotics / Embedded</category><category>ESP32</category><category>ESP-IDF</category><category>NVS</category><category>firmware</category><category>sequence numbers</category><category>telemetry</category><content:encoded><![CDATA[<p>A device that numbers its messages 1, 2, 3 has a problem the moment it reboots: it starts again at 1. To the platform, message 1 after a reboot looks just like an old message 1 arriving late.</p>
 <p>The fix is a second number that only goes up: a <strong>boot counter</strong>. Every message carries both, as <em>(boot, sequence)</em>. The sequence lives in memory and starts at zero. The boot counter lives in flash and goes up by one on every start. Together they never repeat.</p>
 <h2 id="keeping-it-in-flash">Keeping it in flash</h2>
