@@ -1,6 +1,7 @@
 ---
 title: AWS IoT Core provisioning, part 2: fleet provisioning by claim
 theme: iiot
+section: devices
 type: teardown
 date: 2023-05-09
 summary: Every device ships with the same claim certificate and swaps it for its own identity on first boot. Here is the whole flow, the AWS pieces it needs, and how to stop one leaked claim from becoming a fleet of fake devices.

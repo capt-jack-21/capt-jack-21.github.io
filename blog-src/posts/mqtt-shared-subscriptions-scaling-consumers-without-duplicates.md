@@ -1,6 +1,7 @@
 ---
 title: MQTT shared subscriptions: scaling consumers without duplicates
 theme: iiot
+section: protocols
 type: problem
 date: 2023-12-05
 summary: Run two copies of a service that subscribes to device data and every message gets processed twice. Shared subscriptions split the work instead, with a few things to watch.

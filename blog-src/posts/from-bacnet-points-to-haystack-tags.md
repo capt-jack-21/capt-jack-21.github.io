@@ -1,6 +1,7 @@
 ---
 title: From BACnet points to Haystack tags: making a building searchable
 theme: iiot
+section: protocols
 type: teardown
 date: 2024-05-21
 summary: A building can expose thousands of BACnet points with names only their installer understands. Haystack tags turn them into something software can search. Here is how the mapping works and where it goes wrong.

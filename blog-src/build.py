@@ -336,6 +336,11 @@ CSS2 = """
 .pn span{font-family:var(--disp);font-size:22px;text-transform:uppercase;line-height:1.1}
 .pn .nx{text-align:right;grid-column:2}
 .tiles~.pager{margin-top:-20px}
+.secnav{display:flex;flex-wrap:wrap;gap:8px;margin:-8px 0 30px}
+.secnav a{font-family:var(--mono);font-size:12px;letter-spacing:.06em;text-transform:uppercase;border:2px solid var(--k);border-radius:999px;padding:5px 12px;background:var(--w)}
+.secnav a:hover{background:#fff6b0}.secnav a b{margin-left:6px}
+.sec{scroll-margin-top:20px}
+.sec h2{font-family:var(--disp);font-size:clamp(28px,4vw,40px);text-transform:uppercase;letter-spacing:.02em;border-bottom:3px solid var(--k);padding-bottom:6px;margin:0 0 18px}
 @media(max-width:720px){.pn{grid-template-columns:1fr}.pn .nx{grid-column:1}.strip .x{display:none}}
 """
 
@@ -346,6 +351,17 @@ PER_PAGE = 12          # cards per listing page
 FEED_ITEMS = 30        # newest posts in each RSS feed
 SEARCH_WORDS = 400     # words of each post kept for the search box
 IST = timezone(timedelta(hours=5, minutes=30))
+# Broad sub-sections inside a theme page, in display order. A post picks one with
+# "section: <key>" in its front matter. A section with no live posts stays hidden.
+SECTIONS = {
+    "iiot": {
+        "protocols": "Connectivity and protocols",
+        "devices": "Device management and security",
+        "edge": "Edge and gateways",
+        "data": "IoT data pipelines and high volume ingestion",
+    },
+}
+
 THEME_CLS = {k: ["t-y", "t-k", "t-w", "t-y"][i % 4] for i, k in enumerate(THEMES)}
 
 # set in main(): relative=True writes relative links for previews; CUR is the page being written
@@ -440,6 +456,13 @@ def foot():
 VARIANTS = ["v-f", "", "v-k", "", "v-y", "v-k", "", "v-y"]
 
 
+def sec_crumb(p):
+    name = SECTIONS.get(p["theme"], {}).get(p["section"])
+    if not name:
+        return ""
+    return f' / <a href="{u(f"/blog/{p["theme"]}/")}#sec-{p["section"]}">{esc(name)}</a>'
+
+
 def badge(p):
     if p["placeholder"]:
         return '<span class="ph">PLACEHOLDER</span>'
@@ -486,17 +509,17 @@ def templates():
 
 
 FILTER_JS = """<script>
-(function(){var B=%s,IX=%s,T0=%s,T=T0,Y="",Q="",D=null,orig=null,V=["v-y","","v-k",""];
+(function(){var B=%s,IX=%s,T0=%s,T=T0,Y="",Q="",D=null,orig=null,oc="",V=["v-y","","v-k",""];
 var list=document.getElementById('list'),pg=document.getElementById('pager'),none=document.getElementById('none');
 var cs=[].slice.call(document.querySelectorAll('.chip'));
 function e(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function cardH(p,i){var m=document.getElementById('mot-'+p.theme);return '<a class="post '+V[i%%4]+'" href="'+B+'posts/'+p.slug+'/'+IX+'"><div class="cov">'+(m?m.innerHTML:'')+'</div><div class="txt"><div class="tags"><span class="tg">'+e(p.themeName)+'</span><span>'+e(p.type)+'</span></div><h3 class="d">'+e(p.title)+'</h3><p>'+e(p.summary)+'</p><div class="mr"><span>'+e(p.dateH)+'</span><span>'+p.mins+' min read</span></div><div class="btn"><b>Read post</b><s>\\u2191</s></div></div></a>'}
 function sync(){cs.forEach(function(c){if(c.dataset.t!==undefined)c.classList.toggle('on',c.dataset.t===T);if(c.dataset.y!==undefined)c.classList.toggle('on',c.dataset.y===Y)})}
-function run(){sync();if(T===T0&&!Y&&!Q){if(orig!==null){list.innerHTML=orig;orig=null}if(pg)pg.style.display='';none.style.display='none';return}
+function run(){sync();if(T===T0&&!Y&&!Q){if(orig!==null){list.innerHTML=orig;list.className=oc;orig=null}if(pg)pg.style.display='';none.style.display='none';return}
 if(!D){fetch(B+'search.json').then(function(r){return r.json()}).then(function(d){D=d;run()}).catch(function(){none.textContent='Search needs the live site.';none.style.display='block'});return}
 var w=Q.split(/\\s+/).filter(Boolean);
 var hits=D.filter(function(p){return(!T||p.theme===T)&&(!Y||p.typeKey===Y)&&w.every(function(x){return p.q.indexOf(x)>-1})});
-if(orig===null)orig=list.innerHTML;list.innerHTML=hits.map(cardH).join('');if(pg)pg.style.display='none';none.style.display=hits.length?'none':'block'}
+if(orig===null){orig=list.innerHTML;oc=list.className}if(list.dataset.flat)list.className=list.dataset.flat;list.innerHTML=hits.map(cardH).join('');if(pg)pg.style.display='none';none.style.display=hits.length?'none':'block'}
 cs.forEach(function(c){c.addEventListener('click',function(){if(c.dataset.t!==undefined)T=c.dataset.t;else Y=c.dataset.y;run()})});
 var q=document.getElementById('q');if(q)q.addEventListener('input',function(ev){Q=ev.target.value.toLowerCase().trim();run()})})();
 </script>"""
@@ -567,13 +590,28 @@ def theme_page(posts, key, n, total, chunk):
               f'aria-label="Search posts"></div>')
     else:
         h += '<div class="bar"></div>'
-    tiles = ""
-    for i, p in enumerate(chunk):
-        v = "v-f" if (n == 1 and cnt >= 3 and i == 0) else ["v-y", "", "v-k", ""][i % 4]
-        tiles += card(p, i, feature=True, variant=v)
-    if cnt < 3 and n == 1:
-        tiles += f'<div class="soon"><span>More {esc(t["name"])} posts</span><small>On the way. Check back soon.</small></div>'
-    h += f'<div class="tiles" id="list">{tiles}</div><p class="empty" id="none">No posts match.</p>'
+    secs = SECTIONS.get(key)
+    if secs:
+        groups = [(sk, sn, [p for p in chunk if p["section"] == sk]) for sk, sn in secs.items()]
+        rest = [p for p in chunk if p["section"] not in secs]
+        if rest:
+            groups.append(("more", f"More {t['name']}", rest))
+        groups = [g for g in groups if g[2]]
+        h += ('<nav class="secnav" aria-label="Sections">' + "".join(
+            f'<a href="#sec-{sk}">{esc(sn)}<b>{len(items)}</b></a>' for sk, sn, items in groups) + "</nav>")
+        body = ""
+        for sk, sn, items in groups:
+            tiles = "".join(card(p, i, feature=False, variant=["v-y", "", "v-k", ""][i % 4]) for i, p in enumerate(items))
+            body += f'<section class="sec" id="sec-{sk}"><h2>{esc(sn)}</h2><div class="tiles">{tiles}</div></section>'
+        h += f'<div id="list" data-flat="tiles">{body}</div><p class="empty" id="none">No posts match.</p>'
+    else:
+        tiles = ""
+        for i, p in enumerate(chunk):
+            v = "v-f" if (n == 1 and cnt >= 3 and i == 0) else ["v-y", "", "v-k", ""][i % 4]
+            tiles += card(p, i, feature=True, variant=v)
+        if cnt < 3 and n == 1:
+            tiles += f'<div class="soon"><span>More {esc(t["name"])} posts</span><small>On the way. Check back soon.</small></div>'
+        h += f'<div class="tiles" id="list">{tiles}</div><p class="empty" id="none">No posts match.</p>'
     h += pager(base, n, total)
     h += '<div class="sh"><h2 class="d">Other themes</h2>' + SQUIG + '</div><div class="others">'
     for k, v in THEMES.items():
@@ -665,7 +703,7 @@ def post_page(p, posts):
                + "".join(f'<li><a href="#{esc(tid)}">{esc(name)}</a></li>' for tid, name in p["toc"]) + "</ol></nav>")
     share = (f'<div class="share"><button type="button" id="cl" data-u="{url}">Copy link</button>'
              f'<a href="https://www.linkedin.com/sharing/share-offsite/?url={quote(url, safe="")}" rel="noopener" target="_blank">Share on LinkedIn</a></div>')
-    h += (f'<div class="wrap"><article class="art"><div class="crumb"><a href="{u("/blog/")}">Blog</a> / <a href="{u(f"/blog/{p["theme"]}/")}">{t["name"]}</a></div>'
+    h += (f'<div class="wrap"><article class="art"><div class="crumb"><a href="{u("/blog/")}">Blog</a> / <a href="{u(f"/blog/{p["theme"]}/")}">{t["name"]}</a>{sec_crumb(p)}</div>'
           f'<div class="tags"><span class="tg">{t["name"]}</span><span>{TYPES[p["type"]]}</span>{badge(p)}</div>'
           f'<h1 class="d">{esc(p["title"])}</h1><div class="byline">{AUTHOR} · <time datetime="{p["date"]}">{p["date_h"]}</time>{upd} · {p["mins"]} min read</div>'
           f'<div class="tags">{tags}</div>{share}{ban}{toc}<div class="body">{p["html"]}</div></article>')
@@ -797,6 +835,11 @@ def parse(path, today):
     else:
         meta["updated"], meta["updated_h"] = meta["date"], meta["date_h"]
     meta["slug"] = path.stem
+    meta["section"] = meta.get("section", "").strip().lower()
+    secs = SECTIONS.get(meta["theme"], {})
+    if meta["section"] and meta["section"] not in secs:
+        sys.exit(f"{path.name}: unknown section '{meta['section']}' for theme '{meta['theme']}'."
+                 + (f" Use one of: {', '.join(secs)}" if secs else " This theme has no sections yet."))
     meta["tags"] = [t.strip() for t in meta.get("tags", "").split(",") if t.strip()]
     status = meta.get("status", "").lower()
     meta["placeholder"] = status == "placeholder"
@@ -853,7 +896,7 @@ def main():
     urls = [(page_path("/blog/", n), None) for n in range(1, len(chunks) + 1)]
     for key, t in THEMES.items():
         mine = [p for p in posts if p["theme"] == key]
-        tch = pages_of(mine)
+        tch = [mine] if SECTIONS.get(key) else pages_of(mine)
         for n, chunk in enumerate(tch, 1):
             write(out / page_path(f"/blog/{key}/", n)[6:] / "index.html", theme_page(posts, key, n, len(tch), chunk))
             urls.append((page_path(f"/blog/{key}/", n), None))

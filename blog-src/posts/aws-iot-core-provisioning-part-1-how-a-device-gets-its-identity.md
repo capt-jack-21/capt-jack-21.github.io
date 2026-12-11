@@ -1,6 +1,7 @@
 ---
 title: AWS IoT Core provisioning, part 1: how a device gets its identity
 theme: iiot
+section: devices
 type: teardown
 date: 2023-03-22
 summary: Before a device can send a single reading to AWS IoT Core, it needs a certificate, a policy and a name. There are six ways to get there. This post maps them out and shows which one fits which kind of fleet.

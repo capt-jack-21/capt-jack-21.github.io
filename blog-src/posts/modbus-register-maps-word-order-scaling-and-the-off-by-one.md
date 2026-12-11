@@ -1,6 +1,7 @@
 ---
 title: Modbus register maps: word order, scaling and the off-by-one
 theme: iiot
+section: protocols
 type: problem
 date: 2023-04-18
 summary: A Modbus meter returns plausible numbers that are wrong. Almost always the cause is one of four things in the register map. Here is how to spot each one.
