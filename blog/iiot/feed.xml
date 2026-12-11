@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+<title>IIoT · AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/iiot/</link><description>Industry 4.0, Smart Buildings and Connected Vehicles.</description><language>en</language><lastBuildDate>Wed, 14 Feb 2024 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/iiot/feed.xml" rel="self" type="application/rss+xml"/>
+<item><title>Where did my IoT data go? Tracking it without tracking everything</title><link>https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</guid><pubDate>Wed, 14 Feb 2024 09:00:00 +0530</pubDate><description>You cannot follow every message from a sensor to a database. You do not need to. Here is a simple way to know where data goes missing.</description><category>IIoT</category><category>observability</category><category>MQTT</category><category>TimescaleDB</category><category>OpenTelemetry</category><category>data lineage</category><content:encoded><![CDATA[<p>Think about a parcel. You can see each stop it passed through, so when it goes missing you know where to look.</p>
+<p>Data from a sensor makes a similar trip. It leaves the sensor, passes through a <strong>broker</strong> (the post office for messages), then splits in two: a <strong>live path</strong> that feeds dashboards, and a <strong>storage path</strong> that keeps history. Both end up in a database. When a number is missing on a screen, the question is always the same: <em>where did it go?</em></p>
+<p>You could follow every single message the way a courier tracks a parcel. With thousands of messages a second, that costs far too much, and the tracking itself slows down the system it is watching. The good news is that you do not need it.</p>
+<h2 id="the-idea-in-one-line">The idea in one line</h2>
+<p><strong>Count everything. Follow a few. Keep the odd ones.</strong></p>
+<figure class="diagram"><svg viewBox="0 0 610 280" role="img" aria-label="A reading travels from a sensor through a broker, then a live path and a storage path, into a database. Three layers of tracking sit underneath: count everything, follow a few, always keep the odd ones." style="width:100%;height:auto;font-family:ui-monospace,Consolas,monospace"><rect x="10" y="32" width="100" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="60.0" y="56.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">SENSOR</text><rect x="150" y="32" width="100" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="200.0" y="56.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">BROKER</text><rect x="300" y="4" width="120" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="360.0" y="28.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">LIVE PATH</text><rect x="300" y="60" width="120" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="360.0" y="84.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">STORAGE PATH</text><rect x="470" y="32" width="130" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="535.0" y="56.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DATABASE</text><path d="M110 52L150 52" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M250 52L275 52" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M275 24L275 80" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M275 24L300 24" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M275 80L300 80" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M420 24L445 24" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M420 80L445 80" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M445 24L445 80" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M445 52L470 52" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><rect x="10" y="126" width="590" height="40" rx="8" fill="#ffde00" stroke="#0a0a0a" stroke-width="3"/><text x="305" y="151" text-anchor="middle" font-size="13" font-weight="700" fill="#0a0a0a">1. COUNT EVERYTHING · cheap: just totals</text><rect x="10" y="178" width="590" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="305" y="203" text-anchor="middle" font-size="13" font-weight="700" fill="#0a0a0a">2. FOLLOW A FEW · a small, fixed sample</text><circle cx="60" cy="172" r="0" /><circle cx="170" cy="172" r="0" /><circle cx="300" cy="172" r="0" /><circle cx="430" cy="172" r="0" /><circle cx="540" cy="172" r="0" /><rect x="10" y="230" width="590" height="40" rx="8" fill="#0a0a0a" stroke="#0a0a0a" stroke-width="3"/><text x="305" y="255" text-anchor="middle" font-size="13" font-weight="700" fill="#ffde00">3. ALWAYS KEEP THE ODD ONES · errors, gaps, late data</text></svg><figcaption>One journey, three layers of tracking. Only the first one covers every message.</figcaption></figure>
+
+<h2 id="1-count-everything">1. Count everything</h2>
+<p>Give every message a number from the sensor: 1, 2, 3 and so on. Then, at each stop, write down just two things for each time window: how many arrived, and the lowest and highest number.</p>
+<p>If the sensor sent 1 to 100 and the database holds 1 to 97, you know three are missing. Compare each stop with the next one and you can see exactly where they disappeared.</p>
+<p>This is cheap. It is a few numbers per sensor, not a record for every message.</p>
+<h2 id="2-follow-a-few">2. Follow a few</h2>
+<p>Pick a small group of messages and follow them the whole way, noting the time at every stop. This shows you how long each step takes and where the slow parts are.</p>
+<p>How do you make sure every stop picks the <em>same</em> messages? Use the message's own number as a lottery ticket. Every stop applies the same rule to the same number and reaches the same answer, so nobody has to coordinate. A message that is picked is followed from the sensor all the way to the database.</p>
+<h2 id="3-always-keep-the-odd-ones">3. Always keep the odd ones</h2>
+<p>Some things are too important to leave to chance, so always record them:</p>
+<ul>
+<li><strong>Errors</strong>, and messages that could not be processed</li>
+<li><strong>Gaps</strong>, where a number is missing</li>
+<li><strong>Late arrivals</strong>, where a message shows up long after it was sent</li>
+<li><strong>Test messages.</strong> A fake sensor sends a message every few seconds along the real route. If the test message gets through, the route works, even when real sensors are quiet.</li>
+</ul>
+<h2 id="how-much-should-you-follow">How much should you follow?</h2>
+<p>It depends on two questions. How many messages do you carry? And what happens if one is lost or late?</p>
+<ul>
+<li><strong>Few messages, each one important</strong> (such as the stage changes in an autoclave cure cycle): follow all of them.</li>
+<li><strong>Lots of messages, connections that come and go</strong> (such as vehicles): follow a small sample. Late data is normal here, so judge it against how long the vehicle was offline.</li>
+<li><strong>Regular readings from buildings:</strong> counts and a check that each sensor is still reporting are usually enough.</li>
+<li><strong>Safety or regulated work:</strong> keep a full record of the events you must be able to prove, and sample the rest.</li>
+</ul>
+<p>Start small. Count everything, follow a few and keep the odd ones. Follow more only where missing a message would hurt.</p>
+<h2 id="three-mistakes-to-avoid">Three mistakes to avoid</h2>
+<ul>
+<li><strong>Do not give every sensor its own chart line.</strong> It makes monitoring bills explode. Group by type of sensor instead, and keep per-sensor detail in the counts.</li>
+<li><strong>Do not write the readings into the logs.</strong> Log the message number and the reason, nothing more.</li>
+<li><strong>Do not use the sample to prove a message arrived.</strong> The sample shows how things behave. The counts prove what arrived.</li>
+</ul>
+<h2 id="where-each-piece-lives">Where each piece lives</h2>
+<p>Charts and alerts can go in Datadog or CloudWatch. The followed messages can go in OpenTelemetry. The counts can sit in TimescaleDB, next to the data they describe.</p>
+<h2 id="when-data-goes-missing-ask-in-this-order">When data goes missing, ask in this order</h2>
+<ol>
+<li>Do the counts match at every stop?</li>
+<li>Which two stops stop matching?</li>
+<li>Does the test message go missing too?</li>
+<li>Is the data lost, or just late?</li>
+</ol>]]></content:encoded></item>
+<item><title>Out-of-order events quietly corrupt your digital twin</title><link>https://capt-jack-21.github.io/blog/posts/out-of-order-events-and-the-digital-twin/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/out-of-order-events-and-the-digital-twin/</guid><pubDate>Sun, 05 May 2019 09:00:00 +0530</pubDate><description>In an autoclave or a telematics unit, the order of events is part of what they mean. A counter beside the timestamp is how the platform knows what really happened.</description><category>IIoT</category><category>digital twin</category><category>event ordering</category><category>sequence numbers</category><category>MQTT</category><category>telematics</category><category>autoclave</category><content:encoded><![CDATA[<p>Some events only make sense in order. Take an industrial autoclave that cures composite parts. The part goes through a controlled profile of temperature, pressure and vacuum: ramp, dwell, cool. A digital twin follows those stages and decides what is true about the part right now. If "cool" is processed before "dwell", the twin has the cure going backwards, and every decision built on that state (an alert, a quality release, a batch record) is built on something that did not happen.</p>
+<p>A telematics unit has the same weakness. "Ignition off" processed ahead of the last position report ends the trip early. A harsh-braking event that lands after the trip closed gets attached to the wrong journey.</p>
+<p>The rule that follows: <strong>for these systems, the order of events is part of the data, and the platform has to be able to prove it.</strong></p>
+<h2 id="why-events-arrive-out-of-order">Why events arrive out of order</h2>
+<p>Nothing has to be broken for this to happen. Everyday behaviour is enough:</p>
+<ul>
+<li>A device loses its connection, buffers events, and replays them later, mixed with fresh ones.</li>
+<li>A gateway or modem stores and forwards over a different path from live traffic.</li>
+<li>A broker with several partitions, or a pool of parallel consumers, processes messages at different speeds.</li>
+<li>At-least-once delivery means retries, so the same event can arrive twice.</li>
+</ul>
+<p>Every hop can look in-order on its own while the whole path is not.</p>
+<h2 id="why-a-timestamp-is-not-enough">Why a timestamp is not enough</h2>
+<p>The obvious fix is to sort by timestamp. It helps, but it cannot carry the whole job:</p>
+<ul>
+<li>Device clocks drift, start from zero after a cold boot, and jump when they finally sync.</li>
+<li>Two events can share the same millisecond.</li>
+<li>The platform's ingest time says when something arrived, not when it happened.</li>
+</ul>
+<p>A timestamp says roughly <em>when</em>. It does not say what came <em>before</em> what.</p>
+<h2 id="the-fix-a-counter-beside-the-timestamp">The fix: a counter beside the timestamp</h2>
+<p>Every event carries four things, written by the device at the moment of the reading:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source ID</td>
+<td>Which device or unit the sequence belongs to</td>
+</tr>
+<tr>
+<td>Session (boot) number</td>
+<td>Tells a restart apart from a replay, so the counter can safely start again</td>
+</tr>
+<tr>
+<td>Sequence number</td>
+<td>Increments by one for every event from that source in that session</td>
+</tr>
+<tr>
+<td>Timestamp + telemetry</td>
+<td>When it was measured, and the reading itself</td>
+</tr>
+</tbody>
+</table>
+<p>The counter gives the platform something a clock cannot: certainty about order and about what is missing.</p>
+<figure class="diagram"><svg viewBox="0 0 640 276" role="img" aria-label="Events sent in order 1 to 4 arrive as 1, 3, 2, 4. A twin that trusts arrival order goes backwards to DWELL after COOL. A twin that checks sequence numbers keeps COOL, records the hole at 2 and stores the late event in history only." style="width:100%;height:auto;font-family:ui-monospace,Consolas,monospace"><text x="8" y="39" font-size="11" font-weight="700" fill="#0a0a0a">SENT</text><rect x="150" y="14" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="202" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">RAMP</text><text x="202" y="46" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 1</text><rect x="270" y="14" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="322" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DWELL</text><text x="322" y="46" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 2</text><rect x="390" y="14" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="442" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">COOL</text><text x="442" y="46" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 3</text><rect x="510" y="14" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="562" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DONE</text><text x="562" y="46" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 4</text><text x="8" y="109" font-size="11" font-weight="700" fill="#0a0a0a">ARRIVED</text><rect x="150" y="84" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="202" y="101" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">RAMP</text><text x="202" y="116" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 1</text><rect x="270" y="84" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="322" y="101" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">COOL</text><text x="322" y="116" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 3</text><rect x="390" y="84" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="442" y="101" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DWELL</text><text x="442" y="116" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 2</text><rect x="510" y="84" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="562" y="101" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DONE</text><text x="562" y="116" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 4</text><text x="8" y="179" font-size="11" font-weight="700" fill="#0a0a0a">BY ARRIVAL</text><rect x="150" y="154" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="202" y="171" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">RAMP</text><text x="202" y="186" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text><rect x="270" y="154" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="322" y="171" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">COOL</text><text x="322" y="186" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text><rect x="390" y="154" width="104" height="40" rx="8" fill="#0a0a0a" stroke="#0a0a0a" stroke-width="3"/><text x="442" y="171" text-anchor="middle" font-size="12" font-weight="700" fill="#ffde00">DWELL</text><text x="442" y="186" text-anchor="middle" font-size="10" fill="#ffde00">went backwards</text><rect x="510" y="154" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="562" y="171" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DONE</text><text x="562" y="186" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text><text x="8" y="249" font-size="11" font-weight="700" fill="#0a0a0a">WITH SEQ</text><rect x="150" y="224" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="202" y="241" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">RAMP</text><text x="202" y="256" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text><rect x="270" y="224" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="322" y="241" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">COOL</text><text x="322" y="256" text-anchor="middle" font-size="10" fill="#0a0a0a">hole at seq 2</text><rect x="390" y="224" width="104" height="40" rx="8" fill="#ffde00" stroke="#0a0a0a" stroke-width="3"/><text x="442" y="241" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DWELL</text><text x="442" y="256" text-anchor="middle" font-size="10" fill="#0a0a0a">history only</text><rect x="510" y="224" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="562" y="241" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DONE</text><text x="562" y="256" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text></svg><figcaption>The same four events. Only the version that checks sequence numbers survives the reordering.</figcaption></figure>
+
+<h2 id="what-the-platform-does-with-it">What the platform does with it</h2>
+<p>For each source it remembers the last applied session and sequence, and decides:</p>
+<ul>
+<li><strong>Next in line:</strong> apply it to the twin.</li>
+<li><strong>Duplicate:</strong> the same session and sequence again, so drop it. This makes retries harmless.</li>
+<li><strong>Stale:</strong> a lower sequence than the one already applied. Keep it in history for analysis, but never let it overwrite the current state.</li>
+<li><strong>Gap:</strong> a jump of more than one. Apply it if the use case allows, and record the hole, so the twin knows it is missing something and can flag its own confidence.</li>
+</ul>
+<pre><code class="language-ts">type Evt = { src: string; epoch: number; seq: number; ts: string; data: unknown };
+type Last = { epoch: number; seq: number };
+
+function decide(last: Last | undefined, e: Evt): &quot;apply&quot; | &quot;duplicate&quot; | &quot;stale&quot; | &quot;gap&quot; {
+  if (!last || e.epoch &gt; last.epoch) return &quot;apply&quot;;   // first event, or a new boot session
+  if (e.epoch &lt; last.epoch) return &quot;stale&quot;;
+  if (e.seq === last.seq) return &quot;duplicate&quot;;
+  if (e.seq &lt; last.seq) return &quot;stale&quot;;
+  return e.seq === last.seq + 1 ? &quot;apply&quot; : &quot;gap&quot;;      // gap: apply, but record the hole
+}
+</code></pre>
+<p>For decisions that must not be wrong, add a short <strong>reorder buffer</strong>: hold a gap for a brief window so the missing event can arrive, then release in order. If it never arrives, proceed and mark the hole.</p>
+<h2 id="trade-offs">Trade-offs</h2>
+<ul>
+<li><strong>Device cost:</strong> the counter and session number have to live on the device, and the session number must survive a reboot. That is a firmware change, not just a cloud change.</li>
+<li><strong>Latency vs correctness:</strong> a reorder buffer adds delay. An autoclave stage change should wait for correctness. A live vehicle position can just take the latest.</li>
+<li><strong>Order is per source:</strong> a counter orders one device's events. Across devices there is no global order, and timestamps with a tolerance are the best you have.</li>
+<li><strong>Keep the timestamp:</strong> the counter does not replace it. Time-series storage and analytics still need real time.</li>
+</ul>
+<h2 id="when-a-twin-looks-wrong-check-this-first">When a twin looks wrong, check this first</h2>
+<ol>
+<li>Are there gaps in the sequence for that source?</li>
+<li>Are duplicates being applied twice?</li>
+<li>Did the session number change (a reboot) and get mishandled?</li>
+<li>Did the device clock jump around the time it went wrong?</li>
+</ol>
+<p>Most "the twin is lying" problems turn out to be one of these four.</p>]]></content:encoded></item>
+</channel></rss>

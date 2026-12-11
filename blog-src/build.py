@@ -1,15 +1,26 @@
 #!/usr/bin/env python3
 """Static blog generator for capt-jack-21.github.io.
 
-Reads blog-src/posts/*.md (simple front matter + Markdown) and writes
-blog/index.html, blog/<theme>/index.html, blog/posts/<slug>/index.html and
-blog/og/<slug>.png (share cards). Run from anywhere:  python3 blog-src/build.py
+Reads blog-src/posts/*.md (simple front matter + Markdown) and writes the blog:
+listing pages with paging, theme and tag pages, an archive, post pages, RSS feeds,
+search data, share cards (blog/og/) and the site's sitemap.xml and robots.txt.
+
+Posts marked `status: draft` or `status: placeholder`, and posts dated after today
+(India time), are left out until they are due. Run from anywhere:
+    python blog-src/build.py                      # the live blog, into the repo
+    python blog-src/build.py --drafts --out .preview   # everything, for a local preview
 """
+import argparse
 import html
+import json
+import posixpath
 import re
 import shutil
 import sys
+from datetime import date, datetime, time, timedelta, timezone
+from email.utils import format_datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import markdown
 from PIL import Image, ImageDraw, ImageFont
@@ -287,175 +298,437 @@ SQUIG = ('<svg viewBox="0 0 70 20" aria-hidden="true"><path d="M2 10C10 -2 16 22
 ICONS = {k: v.replace('<svg viewBox="0 0 400 220"', '<svg class="ic" viewBox="0 0 400 220"') for k, v in MOTIFS.items()}
 
 
+# ---- extra styles for the paging, archive, tag, contents and share parts -----
+CSS2 = """
+.strip .sp{flex:1}
+.strip .x{padding:0 0 0 14px}.strip .x:before{display:none}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:-40px 0 70px;font-family:var(--disp);font-size:18px;letter-spacing:.04em;text-transform:uppercase}
+.pager a,.pager span.off{border:2px solid var(--k);border-radius:999px;padding:6px 18px;background:var(--w)}
+.pager a:hover{background:var(--y)}.pager span.off{opacity:.35}
+.pager em{font-style:normal;font-family:var(--mono);font-size:12px;letter-spacing:.08em}
+.mini{padding:40px 0 6px}.mini h1{font-size:clamp(48px,9vw,96px);margin:10px 0 6px}
+.arch{background:var(--w);border:2px solid var(--k);border-radius:18px;padding:8px 22px 18px;margin:30px 0 70px;box-shadow:8px 8px 0 var(--k)}
+.arch h2{font-family:var(--disp);font-weight:400;font-size:30px;text-transform:uppercase;letter-spacing:.02em;margin:22px 0 8px;display:inline-block;background:var(--y);padding:2px 12px;border:2px solid var(--k);border-radius:8px}
+.arch ul{list-style:none}
+.arch li{display:flex;gap:14px;align-items:baseline;padding:8px 0;border-bottom:2px dashed #cfcfcf;font-size:16px}
+.arch li:last-child{border-bottom:0}
+.arch time{font-family:var(--mono);font-size:12px;min-width:54px;letter-spacing:.06em}
+.arch a{font-weight:700}.arch a:hover{text-decoration:underline;text-underline-offset:3px}
+.arch small{margin-left:auto;font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.cloud{display:flex;flex-wrap:wrap;gap:10px;margin:30px 0 70px}
+.cloud a{font-family:var(--disp);font-size:18px;letter-spacing:.04em;text-transform:uppercase;border:2px solid var(--k);border-radius:999px;padding:6px 16px;background:var(--w)}
+.cloud a:hover{background:var(--y)}.cloud a b{font-family:var(--mono);font-size:11px;font-weight:700;margin-left:6px}
+.art .tags a{text-decoration:underline;text-underline-offset:3px}
+.share{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 4px}
+.share a,.share button{font-family:var(--disp);font-size:16px;letter-spacing:.04em;text-transform:uppercase;border:2px solid var(--k);border-radius:999px;padding:4px 14px;background:var(--w);color:var(--k);cursor:pointer}
+.share a:hover,.share button:hover{background:var(--y)}
+.toc{border:2px solid var(--k);border-radius:12px;padding:12px 18px;margin:20px 0;background:#fafafa}
+.toc b{font-family:var(--disp);font-weight:400;font-size:18px;letter-spacing:.05em;text-transform:uppercase}
+.toc ol{padding-left:20px;margin-top:6px;font-size:15px}.toc li{margin:3px 0}
+.toc a{text-decoration:underline;text-underline-offset:3px}
+.body h2,.body h3{scroll-margin-top:20px}
+.body pre{position:relative}
+.cp{position:absolute;top:8px;right:8px;font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;background:var(--y);color:var(--k);border:2px solid var(--y);border-radius:6px;padding:2px 8px;cursor:pointer}
+.pn{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:800px;margin:26px auto 0}
+.pn a{border:2px solid var(--k);border-radius:14px;padding:12px 16px;background:var(--w);transition:transform .15s,box-shadow .15s}
+.pn a:hover{transform:translate(-3px,-3px);box-shadow:6px 6px 0 var(--k)}
+.pn small{display:block;font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+.pn span{font-family:var(--disp);font-size:22px;text-transform:uppercase;line-height:1.1}
+.pn .nx{text-align:right;grid-column:2}
+.tiles~.pager{margin-top:-20px}
+@media(max-width:720px){.pn{grid-template-columns:1fr}.pn .nx{grid-column:1}.strip .x{display:none}}
+"""
+
+
+AUTHOR = "Adithya Venkatesh"
+TAGLINE = "Connect. Build. Automate."
+PER_PAGE = 12          # cards per listing page
+FEED_ITEMS = 30        # newest posts in each RSS feed
+SEARCH_WORDS = 400     # words of each post kept for the search box
+IST = timezone(timedelta(hours=5, minutes=30))
+THEME_CLS = {k: ["t-y", "t-k", "t-w", "t-y"][i % 4] for i, k in enumerate(THEMES)}
+
+# set in main(): relative=True writes relative links for previews; CUR is the page being written
+CFG = {"relative": False}
+CUR = {"path": "/blog/"}
+
+
+def motif(theme):
+    return MOTIFS.get(theme, MOTIFS["arch"])
+
+
+def icon(theme):
+    return ICONS.get(theme, ICONS["arch"])
+
+
 def esc(s):
     return html.escape(s, quote=True)
 
 
-def head(title, desc, url, image, body_cls=""):
+def slugify(s):
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "tag"
+
+
+def u(target):
+    """Link to a site path such as /blog/posts/x/. Absolute on the live site; relative
+    (ending in index.html) in preview builds so the pages work from any folder."""
+    if not CFG["relative"]:
+        return target
+    frag = ""
+    if "#" in target:
+        target, frag = target.split("#", 1)
+        frag = "#" + frag
+    rel = posixpath.relpath(target, CUR["path"])
+    if target.endswith("/"):
+        rel = ("" if rel == "." else rel + "/") + "index.html"
+    return rel + frag
+
+
+def js_base():
+    """(blog folder prefix, index suffix) for links that the page script builds."""
+    if not CFG["relative"]:
+        return "/blog/", ""
+    rel = posixpath.relpath("/blog/", CUR["path"])
+    return ("" if rel == "." else rel + "/"), "index.html"
+
+
+def ld(obj):
+    return ('<script type="application/ld+json">' + json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+            + "</script>")
+
+
+def head(title, desc, url, image, og_type="website", extra=""):
     return f"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)}</title>
 <meta name="description" content="{esc(desc)}">
+<meta name="author" content="{AUTHOR}">
 <link rel="canonical" href="{url}">
-<meta property="og:type" content="article"><meta property="og:site_name" content="AV Connected · Blog">
+<link rel="alternate" type="application/rss+xml" title="AV Connected · Blog" href="{SITE}/blog/feed.xml">
+<meta property="og:type" content="{og_type}"><meta property="og:site_name" content="AV Connected · Blog">
 <meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(desc)}">
 <meta property="og:url" content="{url}"><meta property="og:image" content="{image}">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="{image}">
-<meta name="theme-color" content="#ffde00">
+<meta name="theme-color" content="#ffde00">{extra}
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ffde00' stroke='%230a0a0a' stroke-width='4'/%3E%3Cpath d='M14 48 28 16l8 18M32 16l16 32' fill='none' stroke='%230a0a0a' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anton&display=swap" rel="stylesheet">
-<style>{CSS}</style></head><body>"""
+<style>{CSS}{CSS2}</style></head><body>"""
 
 
 def strip():
-    links = "".join(f'<a href="/blog/{k}/">{v["name"]}</a>' for k, v in THEMES.items())
-    return f'<div class="strip"><div class="wrap"><b>Log</b>{links}</div></div>'
+    links = "".join(f'<a href="{u(f"/blog/{k}/")}">{v["name"]}</a>' for k, v in THEMES.items())
+    return (f'<div class="strip"><div class="wrap"><b>Log</b>{links}<span class="sp"></span>'
+            f'<a class="x" href="{u("/blog/archive/")}">Archive</a><a class="x" href="{u("/blog/tags/")}">Tags</a>'
+            f'<a class="x" href="{u("/blog/feed.xml")}">RSS</a></div></div>')
 
 
 def nav():
-    return ('<div class="wrap"><nav class="top"><a class="logo" href="/blog/"><i>AV</i><span>Blog</span></a>'
-            '<ul><li class="hide"><a href="/#cases">Case studies</a></li><li class="hide"><a href="/#projects">Projects</a></li>'
-            '<li><a href="/blog/" class="on">Blog</a></li><li><a href="/">Portfolio</a></li></ul></nav></div>')
+    return (f'<div class="wrap"><nav class="top"><a class="logo" href="{u("/blog/")}"><i>AV</i><span>Blog</span></a>'
+            f'<ul><li class="hide"><a href="{u("/#cases")}">Case studies</a></li><li class="hide"><a href="{u("/#builds")}">Builds</a></li>'
+            f'<li><a href="{u("/blog/")}" class="on">Blog</a></li><li><a href="{u("/")}">Portfolio</a></li></ul></nav></div>')
 
 
-FOOT = """<footer><div class="wrap"><span>Adithya Venkatesh · AV Connected · Sense • Connect • Solve</span>
-<span><a href="/">Portfolio</a> · <a href="/blog/">Blog</a> · <a href="https://github.com/capt-jack-21" rel="noopener">GitHub</a></span></div></footer>"""
+def foot():
+    return (f'<footer><div class="wrap"><span>{AUTHOR} · AV Connected · {TAGLINE}</span>'
+            f'<span><a href="{u("/")}">Portfolio</a> · <a href="{u("/blog/")}">Blog</a> · <a href="{u("/blog/archive/")}">Archive</a> · '
+            f'<a href="{u("/blog/feed.xml")}">RSS</a> · <a href="https://github.com/capt-jack-21" rel="noopener">GitHub</a></span></div></footer>')
+
 
 VARIANTS = ["v-f", "", "v-k", "", "v-y", "v-k", "", "v-y"]
 
 
-def card(p, i=0, feature=True):
-    v = VARIANTS[i % len(VARIANTS)]
+def badge(p):
+    if p["placeholder"]:
+        return '<span class="ph">PLACEHOLDER</span>'
+    if p["draft"]:
+        return '<span class="ph">DRAFT</span>'
+    if p["scheduled"]:
+        return f'<span class="ph">SCHEDULED {p["date"]}</span>'
+    return ""
+
+
+def card(p, i=0, feature=True, variant=None):
+    v = VARIANTS[i % len(VARIANTS)] if variant is None else variant
     if v == "v-f" and not feature:
         v = "v-y"
-    ph = '<span class="ph">PLACEHOLDER</span>' if p["placeholder"] else ""
-    return (f'<a class="post {v}" href="/blog/posts/{p["slug"]}/" data-theme="{p["theme"]}" data-type="{p["type"]}" '
-            f'data-q="{esc((p["title"] + " " + p["summary"] + " " + " ".join(p["tags"])).lower())}">'
-            f'<div class="cov">{COVERS.get(p["slug"], MOTIFS[p["theme"]])}</div><div class="txt">'
-            f'<div class="tags"><span class="tg">{THEMES[p["theme"]]["name"]}</span><span>{TYPES[p["type"]]}</span>{ph}</div>'
+    style = f' style="--i:{i}"' if variant is not None else ""
+    return (f'<a class="post {v}"{style} href="{u(f"/blog/posts/{p["slug"]}/")}">'
+            f'<div class="cov">{COVERS.get(p["slug"], motif(p["theme"]))}</div><div class="txt">'
+            f'<div class="tags"><span class="tg">{THEMES[p["theme"]]["name"]}</span><span>{TYPES[p["type"]]}</span>{badge(p)}</div>'
             f'<h3 class="d">{esc(p["title"])}</h3><p>{esc(p["summary"])}</p>'
             f'<div class="mr"><span>{p["date_h"]}</span><span>{p["mins"]} min read</span></div>'
             f'<div class="btn"><b>Read post</b><s>↑</s></div></div></a>')
 
 
-def index_page(posts, preset=None):
-    if preset:
-        t = THEMES[preset]
-        title = f"{t['name']} · Blog · Adithya Venkatesh"
-        desc = t["blurb"]
-        url = f"{SITE}/blog/{preset}/"
+def pages_of(items):
+    return [items[i:i + PER_PAGE] for i in range(0, len(items), PER_PAGE)] or [[]]
+
+
+def page_path(base, n):
+    return base if n == 1 else f"{base}page/{n}/"
+
+
+def pager(base, n, total):
+    if total < 2:
+        return ""
+    newer = f'<a href="{u(page_path(base, n - 1))}">← Newer</a>' if n > 1 else '<span class="off">← Newer</span>'
+    older = f'<a href="{u(page_path(base, n + 1))}">Older →</a>' if n < total else '<span class="off">Older →</span>'
+    return (f'<nav class="pager" id="pager" aria-label="Pages">{newer}<em>Page {n} of {total} · '
+            f'<a href="{u("/blog/archive/")}" style="border:0;padding:0;background:none;text-decoration:underline">archive</a></em>{older}</nav>')
+
+
+def templates():
+    # the theme drawings, for cards that the search script draws
+    return "".join(f'<template id="mot-{k}">{motif(k)}</template>' for k in THEMES)
+
+
+FILTER_JS = """<script>
+(function(){var B=%s,IX=%s,T0=%s,T=T0,Y="",Q="",D=null,orig=null,V=["v-y","","v-k",""];
+var list=document.getElementById('list'),pg=document.getElementById('pager'),none=document.getElementById('none');
+var cs=[].slice.call(document.querySelectorAll('.chip'));
+function e(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function cardH(p,i){var m=document.getElementById('mot-'+p.theme);return '<a class="post '+V[i%%4]+'" href="'+B+'posts/'+p.slug+'/'+IX+'"><div class="cov">'+(m?m.innerHTML:'')+'</div><div class="txt"><div class="tags"><span class="tg">'+e(p.themeName)+'</span><span>'+e(p.type)+'</span></div><h3 class="d">'+e(p.title)+'</h3><p>'+e(p.summary)+'</p><div class="mr"><span>'+e(p.dateH)+'</span><span>'+p.mins+' min read</span></div><div class="btn"><b>Read post</b><s>\\u2191</s></div></div></a>'}
+function sync(){cs.forEach(function(c){if(c.dataset.t!==undefined)c.classList.toggle('on',c.dataset.t===T);if(c.dataset.y!==undefined)c.classList.toggle('on',c.dataset.y===Y)})}
+function run(){sync();if(T===T0&&!Y&&!Q){if(orig!==null){list.innerHTML=orig;orig=null}if(pg)pg.style.display='';none.style.display='none';return}
+if(!D){fetch(B+'search.json').then(function(r){return r.json()}).then(function(d){D=d;run()}).catch(function(){none.textContent='Search needs the live site.';none.style.display='block'});return}
+var w=Q.split(/\\s+/).filter(Boolean);
+var hits=D.filter(function(p){return(!T||p.theme===T)&&(!Y||p.typeKey===Y)&&w.every(function(x){return p.q.indexOf(x)>-1})});
+if(orig===null)orig=list.innerHTML;list.innerHTML=hits.map(cardH).join('');if(pg)pg.style.display='none';none.style.display=hits.length?'none':'block'}
+cs.forEach(function(c){c.addEventListener('click',function(){if(c.dataset.t!==undefined)T=c.dataset.t;else Y=c.dataset.y;run()})});
+var q=document.getElementById('q');if(q)q.addEventListener('input',function(ev){Q=ev.target.value.toLowerCase().trim();run()})})();
+</script>"""
+
+
+def filter_js(theme=""):
+    b, ix = js_base()
+    return FILTER_JS % (json.dumps(b), json.dumps(ix), json.dumps(theme))
+
+
+def index_page(posts, n, total, chunk):
+    CUR["path"] = page_path("/blog/", n)
+    url = SITE + page_path("/blog/", n)
+    names = ", ".join(t["name"] for t in THEMES.values())
+    title = "Blog · Adithya Venkatesh · AV Connected" + ("" if n == 1 else f" · page {n}")
+    desc = f"Problems solved, decisions and lab notes across {names}."
+    extra = ld({"@context": "https://schema.org", "@type": "Blog", "name": "AV Connected · Blog", "url": f"{SITE}/blog/",
+                "description": desc, "author": {"@type": "Person", "name": AUTHOR, "url": f"{SITE}/"}}) if n == 1 else ""
+    h = head(title, desc, url, f"{SITE}/blog/og/_index.png", extra=extra) + strip() + nav()
+    if n == 1:
+        sub = (f"Problems I have solved, decisions I have made and things I build on the bench. "
+               f"{len(THEMES)} themes, written plainly.")
+        h += (f'<header class="hero"><div class="wrap"><div class="kick"><i></i> Notes from the field</div>'
+              f'<h1 class="d">Blog{WAVE}<span class="sticker">{len(THEMES)} themes</span></h1><p class="lede">{esc(sub)}</p>')
+        cards = ""
+        for i, (key, t) in enumerate(THEMES.items()):
+            cnt = sum(1 for p in posts if p["theme"] == key)
+            cls = ["t-y", "t-k", "t-w"][i % 3]
+            cards += (f'<a class="tcard {cls}" href="{u(f"/blog/{key}/")}" style="view-transition-name:t-{key}">{icon(key)}<h3 class="d">{t["name"]}</h3><p>{esc(t["blurb"])}</p>'
+                      f'<div class="cnt"><span>{cnt} post{"s" if cnt != 1 else ""}</span><span>Open →</span></div></a>')
+        h += f'<div class="themes">{cards}</div></div></header>'
     else:
-        title = "Blog · Adithya Venkatesh · AV Connected"
-        desc = "Problems solved, decisions and lab notes across IIoT, agentic AI, robotics and embedded, and software architecture."
-        url = f"{SITE}/blog/"
-    h = head(title, desc, url, f"{SITE}/blog/og/_index.png") + strip() + nav()
-    big = esc(THEMES[preset]["name"]) if preset else "Blog"
-    sub = (THEMES[preset]["blurb"] if preset else
-           "Problems I have solved, decisions I have made and things I build on the bench. Four themes, written plainly.")
-    h += f'<header class="hero"><div class="wrap"><div class="kick"><i></i> Notes from the field</div><h1 class="d">{big}{WAVE}<span class="sticker">4 themes</span></h1><p class="lede">{esc(sub)}</p>'
-    cards = ""
-    for n, (key, t) in enumerate(THEMES.items()):
-        cnt = sum(1 for p in posts if p["theme"] == key)
-        cls = ["t-y", "t-k", "t-w", "t-y"][n]
-        cards += (f'<a class="tcard {cls}" href="/blog/{key}/" style="view-transition-name:t-{key}">{ICONS[key]}<h3 class="d">{t["name"]}</h3><p>{esc(t["blurb"])}</p>'
-                  f'<div class="cnt"><span>{cnt} post{"s" if cnt != 1 else ""}</span><span>Open →</span></div></a>')
-    h += f'<div class="themes">{cards}</div></div></header><main class="wrap">'
+        h += (f'<header class="mini"><div class="wrap"><div class="kick"><i></i> Blog / page {n}</div>'
+              f'<h1 class="d">Older posts</h1></div></header>')
+    h += '<main class="wrap">'
     tchips = '<button class="chip on" data-t="">All themes</button>' + "".join(
         f'<button class="chip" data-t="{k}">{v["name"]}</button>' for k, v in THEMES.items())
     ychips = '<button class="chip on" data-y="">All types</button>' + "".join(
         f'<button class="chip" data-y="{k}">{v}</button>' for k, v in TYPES.items())
-    h += f'<div class="bar">{tchips}<span class="sep"></span>{ychips}<input class="search" id="q" type="search" placeholder="search posts" aria-label="Search posts"></div>'
-    h += f'<div class="sh"><h2 class="d">Latest posts</h2>{SQUIG}</div>'
-    h += '<div class="list" id="list">' + "".join(card(p, i) for i, p in enumerate(posts)) + '</div><p class="empty" id="none">No posts match yet.</p></main>'
-    h += FOOT
-    h += """<script>
-(function(){var T=%s,Y="",Q="";var cs=[].slice.call(document.querySelectorAll('.chip'));
-function run(){var n=0;[].forEach.call(document.querySelectorAll('.post'),function(p){
-var ok=(!T||p.dataset.theme===T)&&(!Y||p.dataset.type===Y)&&(!Q||p.dataset.q.indexOf(Q)>-1);p.style.display=ok?'':'none';if(ok)n++});
-document.getElementById('none').style.display=n?'none':'block';
-cs.forEach(function(c){if(c.dataset.t!==undefined)c.classList.toggle('on',c.dataset.t===T);if(c.dataset.y!==undefined)c.classList.toggle('on',c.dataset.y===Y)})}
-cs.forEach(function(c){c.addEventListener('click',function(){if(c.dataset.t!==undefined)T=c.dataset.t;else Y=c.dataset.y;run()})});
-document.getElementById('q').addEventListener('input',function(e){Q=e.target.value.toLowerCase().trim();run()});run()})();
-</script></body></html>""" % (f'"{preset}"' if preset else '""')
+    h += (f'<div class="bar">{tchips}<span class="sep"></span>{ychips}<input class="search" id="q" type="search" '
+          f'placeholder="search all posts" aria-label="Search all posts"></div>')
+    h += f'<div class="sh"><h2 class="d">{"Latest posts" if n == 1 else f"Page {n}"}</h2>{SQUIG}</div>'
+    h += ('<div class="list" id="list">' + "".join(card(p, i, feature=(n == 1)) for i, p in enumerate(chunk))
+          + '</div><p class="empty" id="none">No posts match yet.</p>' + pager("/blog/", n, total) + '</main>')
+    h += templates() + foot() + filter_js() + "</body></html>"
     return h
 
 
-def post_page(p, posts):
-    t = THEMES[p["theme"]]
-    url = f"{SITE}/blog/posts/{p['slug']}/"
-    h = head(f"{p['title']} · Adithya Venkatesh", p["summary"], url, f"{SITE}/blog/og/{p['slug']}.png") + strip() + nav()
-    ban = ('<div class="banner"><span>PLACEHOLDER</span> This is an outline with the structure of the final post. '
-           'The real write-up will replace it.</div>') if p["placeholder"] else ""
-    tags = "".join(f'<span>#{esc(x)}</span>' for x in p["tags"])
-    h += (f'<div class="wrap"><article class="art"><div class="crumb"><a href="/blog/">Blog</a> / <a href="/blog/{p["theme"]}/">{t["name"]}</a></div>'
-          f'<div class="tags"><span class="tg">{t["name"]}</span><span>{TYPES[p["type"]]}</span></div>'
-          f'<h1 class="d">{esc(p["title"])}</h1><div class="byline">Adithya Venkatesh · {p["date_h"]} · {p["mins"]} min read</div>'
-          f'<div class="tags">{tags}</div>{ban}<div class="body">{p["html"]}</div></article>')
-    rel = [x for x in posts if x["theme"] == p["theme"] and x["slug"] != p["slug"]]
-    if len(rel) < 2:
-        rel += [x for x in posts if x["theme"] != p["theme"] and x["slug"] != p["slug"]][:2 - len(rel)]
-    h += ('<div class="more"><div class="sh"><h2 class="d">Keep reading</h2>' + SQUIG + '</div><div class="list">'
-          + "".join(card(x, 2 + i, feature=False) for i, x in enumerate(rel[:2])) + "</div></div></div>")
-    h += FOOT + "</body></html>"
-    return h
-
-
-
-THEME_CLS = {"iiot": "t-y", "ai": "t-k", "robotics": "t-w", "arch": "t-y"}
-
-
-def theme_page(posts, key):
+def theme_page(posts, key, n, total, chunk):
     t = THEMES[key]
+    base = f"/blog/{key}/"
+    CUR["path"] = page_path(base, n)
     mine = [p for p in posts if p["theme"] == key]
     cls = THEME_CLS[key]
-    title = f"{t['name']} · Blog · Adithya Venkatesh"
-    url = f"{SITE}/blog/{key}/"
-    h = head(title, t["blurb"], url, f"{SITE}/blog/og/_index.png") + strip() + nav()
-    big = MOTIFS[key]
-    n = len(mine)
+    title = f"{t['name']} · Blog · Adithya Venkatesh" + ("" if n == 1 else f" · page {n}")
+    h = head(title, t["blurb"], SITE + page_path(base, n), f"{SITE}/blog/og/_index.png",
+             extra=f'\n<link rel="alternate" type="application/rss+xml" title="{esc(t["name"])} · AV Connected" href="{SITE}{base}feed.xml">') + strip() + nav()
+    cnt = len(mine)
     h += (f'<div class="wrap"><section class="th-hero {cls}" style="view-transition-name:t-{key}">'
-          f'<div class="l"><div class="kick"><i></i> Blog / {esc(t["name"])}</div><h1 class="d">{esc(t["name"])}</h1>'
-          f'<p>{esc(t["blurb"])}</p><span class="cntp">{n} post{"s" if n != 1 else ""}</span>'
-          f'<a class="pill" href="/blog/">← All themes</a></div><div class="r">{big}</div></section>')
+          f'<div class="l"><div class="kick"><i></i> Blog / {esc(t["name"])}{"" if n == 1 else f" / page {n}"}</div><h1 class="d">{esc(t["name"])}</h1>'
+          f'<p>{esc(t["blurb"])}</p><span class="cntp">{cnt} post{"s" if cnt != 1 else ""}</span>'
+          f'<a class="pill" href="{u("/blog/")}">← All themes</a></div><div class="r">{motif(key)}</div></section>')
     types_here = [k for k in TYPES if any(p["type"] == k for p in mine)]
-    if len(mine) > 1:
+    if cnt > 1:
         ychips = '<button class="chip on" data-y="">All types</button>' + "".join(
             f'<button class="chip" data-y="{k}">{TYPES[k]}</button>' for k in types_here)
-        h += f'<div class="bar">{ychips}<input class="search" id="q" type="search" placeholder="search {esc(t["name"])}" aria-label="Search posts"></div>'
+        h += (f'<div class="bar">{ychips}<input class="search" id="q" type="search" placeholder="search {esc(t["name"])}" '
+              f'aria-label="Search posts"></div>')
     else:
         h += '<div class="bar"></div>'
     tiles = ""
-    for i, p in enumerate(mine):
-        v = "v-f" if (len(mine) >= 3 and i == 0) else ["v-y", "", "v-k", ""][i % 4]
-        c = card(p, 0, feature=True)
-        # card() chooses its own variant; swap in the one this layout wants
-        for old in ("post v-f", "post v-k", "post v-y", "post "):
-            if c.startswith(f'<a class="{old}"'):
-                c = c.replace(f'<a class="{old}"', f'<a class="post {v}" style="--i:{i}"', 1)
-                break
-        tiles += c
-    if n < 3:
-        tiles += (f'<div class="soon"><span>More {esc(t["name"])} posts</span><small>On the way. Check back soon.</small></div>')
+    for i, p in enumerate(chunk):
+        v = "v-f" if (n == 1 and cnt >= 3 and i == 0) else ["v-y", "", "v-k", ""][i % 4]
+        tiles += card(p, i, feature=True, variant=v)
+    if cnt < 3 and n == 1:
+        tiles += f'<div class="soon"><span>More {esc(t["name"])} posts</span><small>On the way. Check back soon.</small></div>'
     h += f'<div class="tiles" id="list">{tiles}</div><p class="empty" id="none">No posts match.</p>'
+    h += pager(base, n, total)
     h += '<div class="sh"><h2 class="d">Other themes</h2>' + SQUIG + '</div><div class="others">'
     for k, v in THEMES.items():
-        if k == key:
-            continue
-        h += (f'<a class="tcard {THEME_CLS[k]}" href="/blog/{k}/" style="view-transition-name:t-{k}">{ICONS[k]}'
-              f'<h3 class="d">{v["name"]}</h3></a>')
-    h += "</div></div>" + FOOT
-    h += """<script>
-(function(){var Y="",Q="";var cs=[].slice.call(document.querySelectorAll('.chip'));var q=document.getElementById('q');
-function run(){var n=0;[].forEach.call(document.querySelectorAll('.post'),function(p){
-var ok=(!Y||p.dataset.type===Y)&&(!Q||p.dataset.q.indexOf(Q)>-1);p.style.display=ok?'':'none';if(ok)n++});
-document.getElementById('none').style.display=n?'none':'block';
-cs.forEach(function(c){c.classList.toggle('on',c.dataset.y===Y)})}
-cs.forEach(function(c){c.addEventListener('click',function(){Y=c.dataset.y;run()})});
-if(q)q.addEventListener('input',function(e){Q=e.target.value.toLowerCase().trim();run()})})();
-</script></body></html>"""
+        if k != key:
+            h += (f'<a class="tcard {THEME_CLS[k]}" href="{u(f"/blog/{k}/")}" style="view-transition-name:t-{k}">{icon(k)}'
+                  f'<h3 class="d">{v["name"]}</h3></a>')
+    h += "</div></div>" + templates() + foot() + filter_js(key) + "</body></html>"
     return h
+
+
+def tag_page(tag, items, n, total, chunk):
+    base = f"/blog/tags/{slugify(tag)}/"
+    CUR["path"] = page_path(base, n)
+    title = f"#{tag} · Blog · Adithya Venkatesh" + ("" if n == 1 else f" · page {n}")
+    h = head(title, f"Posts tagged {tag}.", SITE + page_path(base, n), f"{SITE}/blog/og/_index.png") + strip() + nav()
+    h += (f'<header class="mini"><div class="wrap"><div class="kick"><i></i> <a href="{u("/blog/tags/")}">Tags</a> / {esc(tag)}</div>'
+          f'<h1 class="d">#{esc(tag)}</h1><p class="lede">{len(items)} post{"s" if len(items) != 1 else ""}</p></div></header>')
+    h += ('<main class="wrap" style="margin-top:30px"><div class="list" id="list">'
+          + "".join(card(p, i + 1, feature=False) for i, p in enumerate(chunk)) + "</div>"
+          + pager(base, n, total) + "</main>" + foot() + "</body></html>")
+    return h
+
+
+def tags_index(tagmap):
+    CUR["path"] = "/blog/tags/"
+    h = head("Tags · Blog · Adithya Venkatesh", "Every topic on the blog.", f"{SITE}/blog/tags/",
+             f"{SITE}/blog/og/_index.png") + strip() + nav()
+    h += ('<header class="mini"><div class="wrap"><div class="kick"><i></i> Blog / tags</div><h1 class="d">Tags</h1>'
+          f'<p class="lede">{len(tagmap)} topics across the blog.</p></div></header><main class="wrap"><div class="cloud">')
+    for tag, items in sorted(tagmap.items(), key=lambda kv: (-len(kv[1]), kv[0].lower())):
+        h += f'<a href="{u(f"/blog/tags/{slugify(tag)}/")}">#{esc(tag)}<b>{len(items)}</b></a>'
+    h += "</div></main>" + foot() + "</body></html>"
+    return h
+
+
+def archive_page(posts):
+    CUR["path"] = "/blog/archive/"
+    h = head("Archive · Blog · Adithya Venkatesh", "Every post on the blog, by month.", f"{SITE}/blog/archive/",
+             f"{SITE}/blog/og/_index.png") + strip() + nav()
+    h += ('<header class="mini"><div class="wrap"><div class="kick"><i></i> Blog / archive</div><h1 class="d">Archive</h1>'
+          f'<p class="lede">{len(posts)} posts, newest first.</p></div></header><main class="wrap"><div class="arch">')
+    month = None
+    for p in posts:
+        m = p["dt"].strftime("%B %Y")
+        if m != month:
+            h += ("</ul>" if month else "") + f"<h2>{m}</h2><ul>"
+            month = m
+        h += (f'<li><time datetime="{p["date"]}">{p["dt"].strftime("%d %b")}</time>'
+              f'<a href="{u(f"/blog/posts/{p["slug"]}/")}">{esc(p["title"])}</a><small>{THEMES[p["theme"]]["name"]}</small></li>')
+    h += ("</ul>" if month else "<p>No posts yet.</p>") + "</div></main>" + foot() + "</body></html>"
+    return h
+
+
+POST_JS = """<script>
+(function(){function cp(t,b,l){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent=l},1500)}).catch(function(){b.textContent='Copy failed'})}
+var s=document.getElementById('cl');if(s)s.addEventListener('click',function(){cp(s.dataset.u,s,'Copy link')});
+[].forEach.call(document.querySelectorAll('.body pre'),function(p){var b=document.createElement('button');b.className='cp';b.type='button';b.textContent='Copy';
+b.addEventListener('click',function(){cp(p.innerText.replace(/Copy(ed)?$/,'').trim(),b,'Copy')});p.appendChild(b)})})();
+</script>"""
+
+
+def post_page(p, posts):
+    CUR["path"] = f"/blog/posts/{p['slug']}/"
+    t = THEMES[p["theme"]]
+    url = f"{SITE}/blog/posts/{p['slug']}/"
+    img = f"{SITE}/blog/og/{p['slug']}.png"
+    extra = (f'\n<meta property="article:published_time" content="{p["date"]}">'
+             f'<meta property="article:modified_time" content="{p["updated"]}">'
+             f'<meta property="article:section" content="{esc(t["name"])}">'
+             + "".join(f'<meta property="article:tag" content="{esc(x)}">' for x in p["tags"])
+             + ld({"@context": "https://schema.org", "@type": "BlogPosting", "headline": p["title"][:110],
+                   "description": p["summary"], "datePublished": p["date"], "dateModified": p["updated"],
+                   "author": {"@type": "Person", "name": AUTHOR, "url": f"{SITE}/"},
+                   "publisher": {"@type": "Person", "name": AUTHOR, "url": f"{SITE}/"},
+                   "image": img, "mainEntityOfPage": url, "url": url, "articleSection": t["name"],
+                   "keywords": ", ".join(p["tags"]), "wordCount": p["words"]})
+             + ld({"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+                 {"@type": "ListItem", "position": 1, "name": "Blog", "item": f"{SITE}/blog/"},
+                 {"@type": "ListItem", "position": 2, "name": t["name"], "item": f"{SITE}/blog/{p['theme']}/"},
+                 {"@type": "ListItem", "position": 3, "name": p["title"], "item": url}]}))
+    h = head(f"{p['title']} · Adithya Venkatesh", p["summary"], url, img, og_type="article", extra=extra) + strip() + nav()
+    ban = ('<div class="banner"><span>PLACEHOLDER</span> This is an outline with the structure of the final post. '
+           'The real write-up will replace it.</div>') if p["placeholder"] else ""
+    tags = "".join(f'<a href="{u(f"/blog/tags/{slugify(x)}/")}">#{esc(x)}</a>' for x in p["tags"])
+    upd = f' · updated {p["updated_h"]}' if p["updated"] != p["date"] else ""
+    toc = ""
+    if len(p["toc"]) >= 3:
+        toc = ('<nav class="toc" aria-label="Contents"><b>In this post</b><ol>'
+               + "".join(f'<li><a href="#{esc(tid)}">{esc(name)}</a></li>' for tid, name in p["toc"]) + "</ol></nav>")
+    share = (f'<div class="share"><button type="button" id="cl" data-u="{url}">Copy link</button>'
+             f'<a href="https://www.linkedin.com/sharing/share-offsite/?url={quote(url, safe="")}" rel="noopener" target="_blank">Share on LinkedIn</a></div>')
+    h += (f'<div class="wrap"><article class="art"><div class="crumb"><a href="{u("/blog/")}">Blog</a> / <a href="{u(f"/blog/{p["theme"]}/")}">{t["name"]}</a></div>'
+          f'<div class="tags"><span class="tg">{t["name"]}</span><span>{TYPES[p["type"]]}</span>{badge(p)}</div>'
+          f'<h1 class="d">{esc(p["title"])}</h1><div class="byline">{AUTHOR} · <time datetime="{p["date"]}">{p["date_h"]}</time>{upd} · {p["mins"]} min read</div>'
+          f'<div class="tags">{tags}</div>{share}{ban}{toc}<div class="body">{p["html"]}</div></article>')
+    i = next(k for k, x in enumerate(posts) if x["slug"] == p["slug"])
+    newer = posts[i - 1] if i > 0 else None
+    older = posts[i + 1] if i + 1 < len(posts) else None
+    if newer or older:
+        h += '<nav class="pn" aria-label="More posts">'
+        if older:
+            h += f'<a href="{u(f"/blog/posts/{older["slug"]}/")}"><small>← Older</small><span>{esc(older["title"])}</span></a>'
+        if newer:
+            h += f'<a class="nx" href="{u(f"/blog/posts/{newer["slug"]}/")}"><small>Newer →</small><span>{esc(newer["title"])}</span></a>'
+        h += "</nav>"
+    near = {x["slug"] for x in (newer, older) if x}
+    rel = [x for x in posts if x["theme"] == p["theme"] and x["slug"] != p["slug"] and x["slug"] not in near]
+    if len(rel) < 2:
+        rel += [x for x in posts if x["theme"] != p["theme"] and x["slug"] not in near and x["slug"] != p["slug"]][:2 - len(rel)]
+    if rel:
+        h += ('<div class="more"><div class="sh"><h2 class="d">Keep reading</h2>' + SQUIG + '</div><div class="list">'
+              + "".join(card(x, 2 + k, feature=False) for k, x in enumerate(rel[:2])) + "</div></div>")
+    h += "</div>" + foot() + POST_JS + "</body></html>"
+    return h
+
+
+def rss(posts, title, link, desc, self_url):
+    def cdata(s):
+        return "<![CDATA[" + s.replace("]]>", "]]]]><![CDATA[>") + "]]>"
+    items = ""
+    for p in posts[:FEED_ITEMS]:
+        url = f"{SITE}/blog/posts/{p['slug']}/"
+        cats = "".join(f"<category>{esc(c)}</category>" for c in [THEMES[p["theme"]]["name"]] + p["tags"])
+        items += (f"<item><title>{esc(p['title'])}</title><link>{url}</link><guid isPermaLink=\"true\">{url}</guid>"
+                  f"<pubDate>{format_datetime(datetime.combine(p['dt'], time(9, 0), IST))}</pubDate>"
+                  f"<description>{esc(p['summary'])}</description>{cats}"
+                  f"<content:encoded>{cdata(p['html'])}</content:encoded></item>\n")
+    built = format_datetime(datetime.combine(posts[0]["dt"], time(9, 0), IST)) if posts else ""
+    return (f'<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" '
+            f'xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>\n<title>{esc(title)}</title><link>{link}</link>'
+            f'<description>{esc(desc)}</description><language>en</language><lastBuildDate>{built}</lastBuildDate>'
+            f'<atom:link href="{self_url}" rel="self" type="application/rss+xml"/>\n{items}</channel></rss>\n')
+
+
+def find_font(names):
+    """A bold font for the share cards: Linux paths first, then Windows."""
+    for n in names:
+        for d in ("/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/dejavu", "C:/Windows/Fonts"):
+            f = Path(d) / n
+            if f.exists():
+                return str(f)
+    return None
+
+
+FONT_MONO = find_font(["DejaVuSansMono-Bold.ttf", "consolab.ttf"])
+FONT_SANS = find_font(["DejaVuSans-Bold.ttf", "arialbd.ttf"])
+
+
+def load_font(path, size):
+    if path:
+        return ImageFont.truetype(path, size)
+    try:
+        return ImageFont.load_default(size)
+    except TypeError:                                   # Pillow older than 10.1
+        return ImageFont.load_default()
 
 
 def share_card(path, title, label, color=None):
@@ -467,9 +740,7 @@ def share_card(path, title, label, color=None):
     for y in range(0, H, 48):
         d.line([(0, y), (W, y)], fill="#f2cf00")
     d.rounded_rectangle([28, 28, W - 28, H - 28], radius=36, outline=K, width=8)
-    mono = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
-    sans = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-    f_small, f_title = ImageFont.truetype(mono, 28), ImageFont.truetype(sans, 66)
+    f_small, f_title = load_font(FONT_MONO, 28), load_font(FONT_SANS, 66)
     tw = d.textlength(label.upper(), font=f_small)
     d.rounded_rectangle([72, 70, 72 + tw + 40, 120], radius=25, fill=K)
     d.text((92, 80), label.upper(), font=f_small, fill=Y)
@@ -491,11 +762,22 @@ def share_card(path, title, label, color=None):
     im.save(path, optimize=True)
 
 
-def parse(path):
-    raw = path.read_text(encoding="utf-8")
+def parse_day(s, name, field):
+    if re.fullmatch(r"\d{4}-\d{2}", s):                 # month only, e.g. 2024-02
+        dt = date.fromisoformat(s + "-01")
+        return dt, dt.strftime("%B %Y")
+    try:
+        dt = date.fromisoformat(s)
+    except ValueError:
+        sys.exit(f"{name}: '{field}' must look like 2026-12-11 or 2026-12, not '{s}'")
+    return dt, f"{dt.day} {dt.strftime('%B %Y')}"
+
+
+def parse(path, today):
+    raw = path.read_text(encoding="utf-8-sig")           # tolerate a BOM from Windows editors
     m = re.match(r"^---\n(.*?)\n---\n(.*)$", raw, re.S)
     if not m:
-        sys.exit(f"{path.name}: missing front matter")
+        sys.exit(f"{path.name}: missing front matter (a block between two --- lines)")
     meta = {}
     for line in m.group(1).splitlines():
         k, _, v = line.partition(":")
@@ -504,51 +786,127 @@ def parse(path):
         if not meta.get(key):
             sys.exit(f"{path.name}: front matter lacks '{key}'")
     if meta["theme"] not in THEMES:
-        sys.exit(f"{path.name}: unknown theme {meta['theme']}")
+        sys.exit(f"{path.name}: unknown theme '{meta['theme']}'. Use one of: {', '.join(THEMES)}")
     if meta["type"] not in TYPES:
-        sys.exit(f"{path.name}: unknown type {meta['type']}")
-    from datetime import date as _d
-    if re.fullmatch(r"\d{4}-\d{2}", meta["date"]):      # month only, e.g. 2024-02
-        _dt = _d.fromisoformat(meta["date"] + "-01")
-        meta["date_h"] = _dt.strftime("%B %Y")
-        meta["date"] = meta["date"] + "-01"                # sort key
+        sys.exit(f"{path.name}: unknown type '{meta['type']}'. Use one of: {', '.join(TYPES)}")
+    meta["dt"], meta["date_h"] = parse_day(meta["date"], path.name, "date")
+    meta["date"] = meta["dt"].isoformat()
+    if meta.get("updated"):
+        udt, meta["updated_h"] = parse_day(meta["updated"], path.name, "updated")
+        meta["updated"] = udt.isoformat()
     else:
-        _dt = _d.fromisoformat(meta["date"])
-        meta["date_h"] = f"{_dt.day} {_dt.strftime('%B %Y')}"
+        meta["updated"], meta["updated_h"] = meta["date"], meta["date_h"]
     meta["slug"] = path.stem
     meta["tags"] = [t.strip() for t in meta.get("tags", "").split(",") if t.strip()]
-    meta["placeholder"] = meta.get("status", "") == "placeholder"
+    status = meta.get("status", "").lower()
+    meta["placeholder"] = status == "placeholder"
+    meta["draft"] = status == "draft"
+    meta["scheduled"] = meta["dt"] > today
+    meta["live"] = not (meta["placeholder"] or meta["draft"] or meta["scheduled"])
     body = m.group(2).strip()
-    meta["words"] = len(re.findall(r"\w+", re.sub(r"<[^>]+>", " ", body)))
+    plain = re.sub(r"<[^>]+>", " ", body)
+    meta["words"] = len(re.findall(r"\w+", plain))
     meta["mins"] = max(1, round(meta["words"] / 200))
-    meta["html"] = markdown.markdown(body, extensions=["fenced_code", "tables", "sane_lists"])
+    md = markdown.Markdown(extensions=["fenced_code", "tables", "sane_lists", "toc"],
+                           extension_configs={"toc": {"toc_depth": "2"}})
+    meta["html"] = md.convert(body)
+    meta["toc"] = [(tk["id"], tk["name"]) for tk in md.toc_tokens if tk["level"] == 2]
+    words = re.findall(r"\S+", re.sub(r"[#*_`>\[\]()|]", " ", plain))
+    meta["search"] = " ".join([meta["title"], meta["summary"], " ".join(meta["tags"]), THEMES[meta["theme"]]["name"],
+                               " ".join(words[:SEARCH_WORDS])]).lower()
     return meta
 
 
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
 def main():
-    posts = sorted((parse(p) for p in SRC.glob("*.md")), key=lambda p: (not p["placeholder"], p["date"], p["title"]), reverse=True)
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    (OUT / "og").mkdir(parents=True)
-    (OUT / "index.html").write_text(index_page(posts), encoding="utf-8")
-    for key in THEMES:
-        (OUT / key).mkdir()
-        (OUT / key / "index.html").write_text(theme_page(posts, key), encoding="utf-8")
+    ap = argparse.ArgumentParser(description="Build the blog from blog-src/posts/*.md")
+    ap.add_argument("--drafts", action="store_true",
+                    help="also show drafts, placeholders and posts dated in the future (needs --out)")
+    ap.add_argument("--out", help="write the site here instead of the repo (for previews)")
+    ap.add_argument("--relative", action="store_true", help="relative links, so the preview opens from any folder")
+    ap.add_argument("--today", help="pretend today is this date (YYYY-MM-DD) when deciding what is published")
+    a = ap.parse_args()
+    if a.drafts and not a.out:
+        sys.exit("--drafts writes unpublished posts, so it needs --out (for example --out .preview) to keep them out of the live blog")
+    CFG["relative"] = a.relative
+    today = date.fromisoformat(a.today) if a.today else datetime.now(IST).date()
+    site_root = Path(a.out).resolve() if a.out else ROOT
+    out = site_root / "blog"
+
+    every = [parse(p, today) for p in SRC.glob("*.md")]
+    posts = [p for p in every if p["live"] or a.drafts]
+    posts.sort(key=lambda p: (p["date"], p["title"]), reverse=True)
+    held = [p for p in every if not p["live"]]
+
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "og").mkdir(parents=True)
+
+    # listing pages
+    chunks = pages_of(posts)
+    for n, chunk in enumerate(chunks, 1):
+        write(out / page_path("/blog/", n)[6:] / "index.html", index_page(posts, n, len(chunks), chunk))
+    urls = [(page_path("/blog/", n), None) for n in range(1, len(chunks) + 1)]
+    for key, t in THEMES.items():
+        mine = [p for p in posts if p["theme"] == key]
+        tch = pages_of(mine)
+        for n, chunk in enumerate(tch, 1):
+            write(out / page_path(f"/blog/{key}/", n)[6:] / "index.html", theme_page(posts, key, n, len(tch), chunk))
+            urls.append((page_path(f"/blog/{key}/", n), None))
+        write(out / key / "feed.xml", rss(mine, f"{t['name']} · AV Connected · Blog", f"{SITE}/blog/{key}/",
+                                         t["blurb"], f"{SITE}/blog/{key}/feed.xml"))
+    tagmap, tagname = {}, {}
     for p in posts:
-        d = OUT / "posts" / p["slug"]
-        d.mkdir(parents=True)
-        (d / "index.html").write_text(post_page(p, posts), encoding="utf-8")
-        share_card(OUT / "og" / f"{p['slug']}.png", p["title"],
-                   f"{THEMES[p['theme']]['name']} · {TYPES[p['type']]}", THEMES[p["theme"]]["color"])
-    share_card(OUT / "og" / "_index.png", "Problems solved, decisions made, things built on the bench.",
-               "Blog", BLOG_ACCENT)
-    # data for the portfolio's home strip
-    import json
-    (OUT / "posts.json").write_text(json.dumps([
+        for tg in p["tags"]:
+            tagname.setdefault(slugify(tg), tg)
+            tagmap.setdefault(tagname[slugify(tg)], []).append(p)
+    write(out / "tags" / "index.html", tags_index(tagmap))
+    urls.append(("/blog/tags/", None))
+    for tg, items in tagmap.items():
+        base = f"/blog/tags/{slugify(tg)}/"
+        tch = pages_of(items)
+        for n, chunk in enumerate(tch, 1):
+            write(out / page_path(base, n)[6:] / "index.html", tag_page(tg, items, n, len(tch), chunk))
+            urls.append((page_path(base, n), None))
+    write(out / "archive" / "index.html", archive_page(posts))
+    urls.append(("/blog/archive/", None))
+
+    # posts and share cards
+    for p in posts:
+        write(out / "posts" / p["slug"] / "index.html", post_page(p, posts))
+        share_card(out / "og" / f"{p['slug']}.png", p["title"], f"{THEMES[p['theme']]['name']} · {TYPES[p['type']]}")
+        urls.append((f"/blog/posts/{p['slug']}/", p["updated"]))
+    share_card(out / "og" / "_index.png", "Problems solved, decisions made, things built on the bench.", "Blog")
+
+    # feeds, search data and the home page strip
+    write(out / "feed.xml", rss(posts, "AV Connected · Blog", f"{SITE}/blog/",
+                                "Problems solved, decisions made and notes from the bench.", f"{SITE}/blog/feed.xml"))
+    write(out / "search.json", json.dumps([
+        {"slug": p["slug"], "title": p["title"], "summary": p["summary"], "theme": p["theme"],
+         "themeName": THEMES[p["theme"]]["name"], "typeKey": p["type"], "type": TYPES[p["type"]],
+         "dateH": p["date_h"], "mins": p["mins"], "q": p["search"]} for p in posts], separators=(",", ":")))
+    write(out / "posts.json", json.dumps([
         {"slug": p["slug"], "title": p["title"], "theme": p["theme"], "themeName": THEMES[p["theme"]]["name"],
          "color": THEMES[p["theme"]]["color"], "type": TYPES[p["type"]], "mins": p["mins"],
-         "placeholder": p["placeholder"]} for p in posts], indent=1), encoding="utf-8")
-    print(f"built {len(posts)} posts, {len(THEMES)} theme pages")
+         "placeholder": not p["live"]} for p in posts], indent=1))
+
+    # sitemap and robots.txt at the site root
+    sm = [f"<url><loc>{SITE}/</loc></url>"] + [
+        f"<url><loc>{SITE}{path}</loc>{f'<lastmod>{lm}</lastmod>' if lm else ''}</url>" for path, lm in urls]
+    write(site_root / "sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n'
+          '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "\n".join(sm) + "\n</urlset>\n")
+    write(site_root / "robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: {SITE}/sitemap.xml\n")
+
+    print(f"built {len(posts)} posts, {len(chunks)} index page(s), {len(THEMES)} themes, {len(tagmap)} tags"
+          + (f" -> {site_root}" if a.out else ""))
+    if held and not a.drafts:
+        for p in sorted(held, key=lambda p: p["date"]):
+            why = "placeholder" if p["placeholder"] else "draft" if p["draft"] else f"scheduled for {p['date']}"
+            print(f"  not published: {p['slug']} ({why})")
 
 
 if __name__ == "__main__":

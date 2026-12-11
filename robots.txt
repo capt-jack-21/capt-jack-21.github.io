@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://capt-jack-21.github.io/sitemap.xml
