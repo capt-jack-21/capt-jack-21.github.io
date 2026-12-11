@@ -1,6 +1,7 @@
 ---
 title: Lab notes: an ESP32 boot counter that survives reboots
 theme: robotics
+section: firmware
 type: lab
 date: 2023-07-06
 summary: A sequence number starts again at zero every time a device reboots. A boot counter kept in flash tells the platform a restart from a replay, and it takes a dozen lines of ESP-IDF code.

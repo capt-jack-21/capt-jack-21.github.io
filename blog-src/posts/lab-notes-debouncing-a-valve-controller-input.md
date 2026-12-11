@@ -1,6 +1,7 @@
 ---
 title: Lab notes: debouncing a valve controller input
 theme: robotics
+section: control
 type: lab
 date: 2026-11-05
 summary: A limit switch on an irrigation valve can report open, closed, open, closed within a few milliseconds of one movement. The fix is part hardware, part a few lines of firmware, plus a check that the valve really moved.

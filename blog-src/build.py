@@ -373,6 +373,12 @@ SECTIONS = {
         "architecture": "Agent architecture",
         "factory": "Agentic software factory",
     },
+    "robotics": {
+        "firmware": "Firmware and microcontrollers",
+        "control": "Sensors, signals and control",
+        "ros2": "ROS2 and robots",
+        "hardware": "Hardware and boards",
+    },
 }
 
 THEME_CLS = {k: ["t-y", "t-k", "t-w", "t-y"][i % 4] for i, k in enumerate(THEMES)}

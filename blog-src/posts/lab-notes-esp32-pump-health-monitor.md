@@ -1,6 +1,7 @@
 ---
 title: PumpSentinel: an ESP32 that watches a pump and raises its own work order
 theme: robotics
+section: firmware
 type: lab
 date: 2026-06-10
 summary: A pump's motor current tells you when it is sick. An ESP32-S3 learns what normal looks like, names the fault, and opens a maintenance job without the cloud or an engineer.
