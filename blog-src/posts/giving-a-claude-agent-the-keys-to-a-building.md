@@ -1,6 +1,7 @@
 ---
 title: Giving a Claude agent the keys to a building, safely
 theme: ai
+section: safety
 type: teardown
 date: 2026-03-25
 summary: How to let an AI agent answer real questions about a building without letting it guess, break things or make numbers up.

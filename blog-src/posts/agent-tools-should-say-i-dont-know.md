@@ -1,6 +1,7 @@
 ---
 title: Teach your agent's tools to say "I don't know"
 theme: ai
+section: tools
 type: opinion
 date: 2024-08-20
 summary: When a tool returns an empty list, an AI agent fills the gap with a guess. Tools that report what they could not find are the cheapest guardrail you can add.

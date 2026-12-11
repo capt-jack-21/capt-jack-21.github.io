@@ -366,6 +366,12 @@ SECTIONS = {
         "saas": "Multi-tenant SaaS and security",
         "cloud": "Cloud infrastructure and cost",
     },
+    "ai": {
+        "tools": "Tools and grounding",
+        "safety": "Safety and governance",
+        "evals": "Evals and quality",
+        "architecture": "Agent architecture",
+    },
 }
 
 THEME_CLS = {k: ["t-y", "t-k", "t-w", "t-y"][i % 4] for i, k in enumerate(THEMES)}

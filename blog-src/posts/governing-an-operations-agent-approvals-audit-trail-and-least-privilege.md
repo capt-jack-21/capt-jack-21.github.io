@@ -1,6 +1,7 @@
 ---
 title: Governing an operations agent: approvals, audit trail and least privilege
 theme: ai
+section: safety
 type: opinion
 date: 2025-09-23
 summary: An agent that can read a building is a search tool. An agent that can change a setpoint is a colleague with a key. Here is how to give it the key without losing sleep.

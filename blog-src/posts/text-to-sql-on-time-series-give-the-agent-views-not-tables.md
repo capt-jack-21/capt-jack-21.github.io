@@ -1,6 +1,7 @@
 ---
 title: Text-to-SQL on time-series: give the agent views, not tables
 theme: ai
+section: tools
 type: decision
 date: 2025-03-18
 summary: Pointing an AI agent at raw time-series tables gets you slow, wrong and sometimes dangerous queries. A few well-described views make its job small enough to get right.

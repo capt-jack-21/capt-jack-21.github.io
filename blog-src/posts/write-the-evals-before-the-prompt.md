@@ -1,6 +1,7 @@
 ---
 title: Write the evals before the prompt
 theme: ai
+section: evals
 type: opinion
 date: 2026-10-14
 summary: Most agent projects start by polishing a prompt and test it later, if at all. Starting with a small set of graded test questions changes what you build and tells you when a change made things worse.
