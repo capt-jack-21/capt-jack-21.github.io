@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+<title>AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/</link><description>Problems solved, decisions made and notes from the bench.</description><language>en</language><lastBuildDate>Wed, 10 Jun 2026 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/feed.xml" rel="self" type="application/rss+xml"/>
+<item><title>PumpSentinel: an ESP32 that watches a pump and raises its own work order</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-esp32-pump-health-monitor/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-esp32-pump-health-monitor/</guid><pubDate>Wed, 10 Jun 2026 09:00:00 +0530</pubDate><description>A pump&#x27;s motor current tells you when it is sick. An ESP32-S3 learns what normal looks like, names the fault, and opens a maintenance job without the cloud or an engineer.</description><category>Robotics / Embedded</category><category>ESP32-S3</category><category>Isolation Forest</category><category>ESP-NOW</category><category>LVGL</category><category>edge AI</category><category>condition monitoring</category><content:encoded><![CDATA[<p>A pump rarely fails without warning. Before it goes, the motor works harder or differently, and you can see that in the electric current it draws. PumpSentinel is my bench build that listens to that current, decides whether the pump looks healthy, and, if it does not, asks for a maintenance job to be created. It runs on an ESP32-S3.</p>
+<h2 id="listen-to-the-motor-not-the-pump">Listen to the motor, not the pump</h2>
+<p>One clamp-on current sensor goes around the supply line. Nothing is cut and nothing goes inside the pump. The idea is simple: the load tells the story. A pump running dry, one swallowing mud and one with a locked rotor each change how much current the motor draws.</p>
+<p>The sensor is sampled 1,000 times a second. Every 400 samples form a window, and windows overlap by half. Each window is boiled down to five numbers: RMS current (the average strength), peak current, crest factor (how spiky the wave is), rate of change, and zero-crossing rate.</p>
+<h2 id="three-layers-on-one-chip">Three layers on one chip</h2>
+<p>No single check catches everything, so there are three, and each covers what the others miss.</p>
+<ul>
+<li><strong>Self-calibration at boot.</strong> The first 32 samples at normal load build the model in memory. There is nothing to configure.</li>
+<li><strong>Layer 1, Z-score.</strong> Flags a sudden jump away from the baseline the pump set at boot.</li>
+<li><strong>Layer 2, Isolation Forest.</strong> This is the machine learning part. It is unsupervised, with 10 small trees of depth 8, reading RMS, crest factor and rate of change. It gives an anomaly score from 0.0 to 1.0. It needs no labelled faults and no rules to write.</li>
+<li><strong>Layer 3, signature match.</strong> Current zones put a name on the problem.</li>
+</ul>
+<p>All of it runs on the one ESP32-S3, spread across both cores with FreeRTOS tasks.</p>
+<h2 id="current-zones-named-faults">Current zones, named faults</h2>
+<table>
+<thead>
+<tr>
+<th>Current</th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.5 A or less</td>
+<td>Dry run. No load, flagged at once.</td>
+</tr>
+<tr>
+<td>5.0 to 6.6 A</td>
+<td>Normal for this pump.</td>
+</tr>
+<tr>
+<td>6.7 to 7.0 A</td>
+<td>Warning. Load is climbing.</td>
+</tr>
+<tr>
+<td>7.1 to 7.5 A</td>
+<td>Mud ingestion. Heavy, gritty load.</td>
+</tr>
+<tr>
+<td>7.6 A or more</td>
+<td>Rotor stall. Confirmed fault.</td>
+</tr>
+</tbody>
+</table>
+<p>These zones were calibrated on a bench load bank with one pump. For your own motor, recalibrate for its current range. The numbers mean something only against how that pump behaves when healthy.</p>
+<h2 id="from-stall-to-work-order">From stall to work order</h2>
+<p>The sensor node and the touchscreen talk over ESP-NOW, a direct ESP32-to-ESP32 link with no router in between. The screen is a 4.3 inch touch HMI drawn with LVGL, showing health score, RMS current, crest factor, rate of change and anomaly score live.</p>
+<p>When a rotor stall is confirmed and held past its debounce window:</p>
+<ol>
+<li>The node joins WiFi and posts an alert to a webhook (an n8n workflow in this build).</li>
+<li>The workflow opens a reactive maintenance job in the CAFM system.</li>
+<li>The job id and number come back over ESP-NOW to the HMI.</li>
+<li>The operator sees the job on the HMI's CAFM tab.</li>
+</ol>
+<p>A 30 minute cooldown stops duplicate jobs. Everything before the stall runs with no router and no internet, which is the point of doing the thinking at the edge.</p>
+<h2 id="caveats">Caveats</h2>
+<p>This is a working prototype, not a certified safety system. It was tested on a bench with one pump.</p>
+<h2 id="read-the-code">Read the code</h2>
+<p>Firmware for both nodes, the ESP-NOW protocol and the HMI are open source under the MIT licence at github.com/capt-jack-21/pumpsentinel. Built with ESP-IDF, FreeRTOS, ESP-NOW, LVGL v8, an Isolation Forest and an n8n webhook.</p>]]></content:encoded></item>
+<item><title>Giving a Claude agent the keys to a building, safely</title><link>https://capt-jack-21.github.io/blog/posts/giving-a-claude-agent-the-keys-to-a-building/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/giving-a-claude-agent-the-keys-to-a-building/</guid><pubDate>Wed, 25 Mar 2026 09:00:00 +0530</pubDate><description>How to let an AI agent answer real questions about a building without letting it guess, break things or make numbers up.</description><category>Agentic AI</category><category>Claude</category><category>tool use</category><category>MCP</category><category>building automation</category><category>Haystack</category><category>agents</category><category>evals</category><content:encoded><![CDATA[<p>A building operator asks: <em>"Why is the third floor too warm?"</em></p>
+<p>Answering takes real work. Someone has to find the right air handler, read its temperature and valve position, check the schedule, look at recent alarms, and compare it with the room readings. It is exactly the kind of multi-step question an AI agent is good at, and exactly the kind where a confident wrong answer does harm.</p>
+<p>This post is about how to set the agent up so it gets the answer from the building, not from its imagination. It is the design behind my Building Ops Copilot, which pairs Claude with controlled tools and structured building data.</p>
+<h2 id="how-the-agent-works-in-plain-words">How the agent works, in plain words</h2>
+<p>Claude does not touch the building. It can only ask for things, and your code decides what happens next.</p>
+<figure class="diagram"><svg viewBox="0 0 500 190" role="img" aria-label="The agent loop. An operator asks a question. Claude decides which tool to use. Your code runs the tool against the building data. The result goes back to Claude, and the loop repeats until Claude has enough to answer." style="width:100%;height:auto;font-family:ui-monospace,Consolas,monospace"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#0a0a0a"/></marker></defs><rect x="10" y="20" width="140" height="46" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="80" y="47" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">1 OPERATOR ASKS</text><rect x="180" y="20" width="140" height="46" rx="8" fill="#ffde00" stroke="#0a0a0a" stroke-width="3"/><text x="250" y="47" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">2 CLAUDE DECIDES</text><rect x="350" y="20" width="140" height="46" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="420" y="47" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">3 ASKS FOR A TOOL</text><rect x="10" y="130" width="140" height="46" rx="8" fill="#0a0a0a" stroke="#0a0a0a" stroke-width="3"/><text x="80" y="157" text-anchor="middle" font-size="12" font-weight="700" fill="#ffde00">ANSWER</text><rect x="180" y="130" width="140" height="46" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="250" y="157" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">5 BUILDING DATA</text><rect x="350" y="130" width="140" height="46" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="420" y="157" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">4 CODE RUNS IT</text><path d="M150 43H178" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a)"/><path d="M320 43H348" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a)"/><path d="M420 66V128" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a)"/><path d="M350 153H322" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a)"/><path d="M250 130V68" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 8" marker-end="url(#a)"/><text x="260" y="104" font-size="11" fill="#0a0a0a">result goes back</text><path d="M200 66V92H80V128" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a)"/><text x="92" y="86" font-size="11" fill="#0a0a0a">when it has enough</text></svg><figcaption>The loop: Claude chooses, your code does, the result goes back. It repeats until Claude can answer.</figcaption></figure>
+
+<ol>
+<li>The operator asks a question.</li>
+<li>Claude reads it and decides it needs more information, so it asks to use one of the tools you gave it.</li>
+<li><strong>Your code</strong> runs that tool against the building data and sends the result back.</li>
+<li>Claude looks at the result. If it needs more, it asks for another tool. If not, it writes the answer.</li>
+</ol>
+<p>That loop is the whole idea. Everything below is about making each step safe and accurate.</p>
+<h2 id="step-1-give-it-tools-not-access">Step 1: Give it tools, not access</h2>
+<p>A tool is a small, named action with a clear description, and Claude reads the description to decide when to use it. Here is one:</p>
+<pre><code class="language-json">{
+  &quot;name&quot;: &quot;get_latest_value&quot;,
+  &quot;description&quot;: &quot;Latest reading for one point on one piece of equipment. Returns the value, its unit and how old it is.&quot;,
+  &quot;input_schema&quot;: {
+    &quot;type&quot;: &quot;object&quot;,
+    &quot;properties&quot;: { &quot;point_id&quot;: { &quot;type&quot;: &quot;string&quot; } },
+    &quot;required&quot;: [&quot;point_id&quot;]
+  }
+}
+</code></pre>
+<p>Notice what the tool does <strong>not</strong> do. It cannot run a free-form database query or open a connection to the control system. It does one narrow thing and always returns the unit and the age of the value, so the model never has to guess either.</p>
+<p>A good starter set for a building:</p>
+<ul>
+<li><strong>Find:</strong> find equipment and points by name or by relationship</li>
+<li><strong>Read:</strong> latest value, history over a time range, active alarms, schedule</li>
+<li><strong>Explain:</strong> what is this equipment, what feeds it, what does it serve</li>
+</ul>
+<h2 id="step-2-make-it-look-things-up-first">Step 2: Make it look things up first</h2>
+<p>The most common failure is the agent inventing a point name that looks right. Block that by putting a <strong>building model</strong> between the question and the data.</p>
+<p>In my Smart Building AI project, the chain is: the question goes to an ontology engine built on Project Haystack, which turns "air handler 3" into a validated piece of equipment with its real points. Only then do tools fetch data, and only then does the model answer. The model never gets to make up an identifier, because the lookup step either finds it or says it does not exist.</p>
+<h2 id="step-3-separate-looking-from-doing">Step 3: Separate looking from doing</h2>
+<p>Not all tools are equal.</p>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Example</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Read</td>
+<td>Latest value, history, alarms</td>
+<td>Allowed freely, with limits on how much data one call can pull</td>
+</tr>
+<tr>
+<td>Suggest</td>
+<td>"Raise this setpoint by one degree"</td>
+<td>The agent proposes it and shows its reasoning</td>
+</tr>
+<tr>
+<td>Act</td>
+<td>Actually change a setpoint</td>
+<td>Only after a person approves, and always logged</td>
+</tr>
+</tbody>
+</table>
+<p>Start read-only. Add actions later, one at a time, only where the gain is clear.</p>
+<h2 id="step-4-use-what-claude-gives-you">Step 4: Use what Claude gives you</h2>
+<p>A few features of working with Claude are especially useful here:</p>
+<ul>
+<li><strong>Tool use with schemas:</strong> each tool is described with a typed input, so bad calls are easy to reject before they reach your system.</li>
+<li><strong>A system prompt for the building's rules:</strong> things like "always state the unit", "say when a value is stale", and "never infer a reading you did not fetch".</li>
+<li><strong>Streaming:</strong> show the answer and the tool steps as they happen, so an operator sees what the agent is doing instead of waiting.</li>
+<li><strong>MCP (Model Context Protocol):</strong> expose the same tools through a standard interface, so other Claude clients can use them without rewriting the integration.</li>
+</ul>
+<h2 id="step-5-test-it-like-software">Step 5: Test it like software</h2>
+<p>An agent that sounds right is not an agent that is right. Build a set of questions where the correct answer is known, and score the agent against it. A deterministic engine is perfect for this: in my Haystack engine, the answers come from rules, not from a model, so they serve as ground truth for counting how often the model gets it wrong.</p>
+<p>Run that set every time you change a prompt, a tool description or the model. If the score drops, you find out before an operator does.</p>
+<h2 id="trade-offs">Trade-offs</h2>
+<ul>
+<li><strong>Speed:</strong> several tool calls mean several round trips. Streaming helps the experience but not the total time.</li>
+<li><strong>Cost:</strong> each loop sends context back to the model, so keep tool results small and focused.</li>
+<li><strong>Too many tools:</strong> the more tools you offer, the more chances the agent picks the wrong one. Fewer, sharper tools work better.</li>
+<li><strong>Over-trust:</strong> a smooth answer lowers the operator's guard. Show the evidence, meaning the readings and their ages, next to the answer.</li>
+</ul>
+<h2 id="when-the-agent-is-wrong-check-this-first">When the agent is wrong, check this first</h2>
+<ol>
+<li>Did it call the right tool, or skip one it needed?</li>
+<li>Did the lookup step find the equipment, or did the model guess a name?</li>
+<li>Was a value stale, or missing its unit?</li>
+<li>Does the evaluation set cover this kind of question?</li>
+</ol>]]></content:encoded></item>
+<item><title>Where did my IoT data go? Tracking it without tracking everything</title><link>https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</guid><pubDate>Wed, 14 Feb 2024 09:00:00 +0530</pubDate><description>You cannot follow every message from a sensor to a database. You do not need to. Here is a simple way to know where data goes missing.</description><category>IIoT</category><category>observability</category><category>MQTT</category><category>TimescaleDB</category><category>OpenTelemetry</category><category>data lineage</category><content:encoded><![CDATA[<p>Think about a parcel. You can see each stop it passed through, so when it goes missing you know where to look.</p>
+<p>Data from a sensor makes a similar trip. It leaves the sensor, passes through a <strong>broker</strong> (the post office for messages), then splits in two: a <strong>live path</strong> that feeds dashboards, and a <strong>storage path</strong> that keeps history. Both end up in a database. When a number is missing on a screen, the question is always the same: <em>where did it go?</em></p>
+<p>You could follow every single message the way a courier tracks a parcel. With thousands of messages a second, that costs far too much, and the tracking itself slows down the system it is watching. The good news is that you do not need it.</p>
+<h2 id="the-idea-in-one-line">The idea in one line</h2>
+<p><strong>Count everything. Follow a few. Keep the odd ones.</strong></p>
+<figure class="diagram"><svg viewBox="0 0 610 280" role="img" aria-label="A reading travels from a sensor through a broker, then a live path and a storage path, into a database. Three layers of tracking sit underneath: count everything, follow a few, always keep the odd ones." style="width:100%;height:auto;font-family:ui-monospace,Consolas,monospace"><rect x="10" y="32" width="100" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="60.0" y="56.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">SENSOR</text><rect x="150" y="32" width="100" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="200.0" y="56.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">BROKER</text><rect x="300" y="4" width="120" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="360.0" y="28.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">LIVE PATH</text><rect x="300" y="60" width="120" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="360.0" y="84.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">STORAGE PATH</text><rect x="470" y="32" width="130" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="535.0" y="56.0" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DATABASE</text><path d="M110 52L150 52" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M250 52L275 52" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M275 24L275 80" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M275 24L300 24" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M275 80L300 80" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M420 24L445 24" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M420 80L445 80" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M445 24L445 80" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M445 52L470 52" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><rect x="10" y="126" width="590" height="40" rx="8" fill="#ffde00" stroke="#0a0a0a" stroke-width="3"/><text x="305" y="151" text-anchor="middle" font-size="13" font-weight="700" fill="#0a0a0a">1. COUNT EVERYTHING · cheap: just totals</text><rect x="10" y="178" width="590" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="305" y="203" text-anchor="middle" font-size="13" font-weight="700" fill="#0a0a0a">2. FOLLOW A FEW · a small, fixed sample</text><circle cx="60" cy="172" r="0" /><circle cx="170" cy="172" r="0" /><circle cx="300" cy="172" r="0" /><circle cx="430" cy="172" r="0" /><circle cx="540" cy="172" r="0" /><rect x="10" y="230" width="590" height="40" rx="8" fill="#0a0a0a" stroke="#0a0a0a" stroke-width="3"/><text x="305" y="255" text-anchor="middle" font-size="13" font-weight="700" fill="#ffde00">3. ALWAYS KEEP THE ODD ONES · errors, gaps, late data</text></svg><figcaption>One journey, three layers of tracking. Only the first one covers every message.</figcaption></figure>
+
+<h2 id="1-count-everything">1. Count everything</h2>
+<p>Give every message a number from the sensor: 1, 2, 3 and so on. Then, at each stop, write down just two things for each time window: how many arrived, and the lowest and highest number.</p>
+<p>If the sensor sent 1 to 100 and the database holds 1 to 97, you know three are missing. Compare each stop with the next one and you can see exactly where they disappeared.</p>
+<p>This is cheap. It is a few numbers per sensor, not a record for every message.</p>
+<h2 id="2-follow-a-few">2. Follow a few</h2>
+<p>Pick a small group of messages and follow them the whole way, noting the time at every stop. This shows you how long each step takes and where the slow parts are.</p>
+<p>How do you make sure every stop picks the <em>same</em> messages? Use the message's own number as a lottery ticket. Every stop applies the same rule to the same number and reaches the same answer, so nobody has to coordinate. A message that is picked is followed from the sensor all the way to the database.</p>
+<h2 id="3-always-keep-the-odd-ones">3. Always keep the odd ones</h2>
+<p>Some things are too important to leave to chance, so always record them:</p>
+<ul>
+<li><strong>Errors</strong>, and messages that could not be processed</li>
+<li><strong>Gaps</strong>, where a number is missing</li>
+<li><strong>Late arrivals</strong>, where a message shows up long after it was sent</li>
+<li><strong>Test messages.</strong> A fake sensor sends a message every few seconds along the real route. If the test message gets through, the route works, even when real sensors are quiet.</li>
+</ul>
+<h2 id="how-much-should-you-follow">How much should you follow?</h2>
+<p>It depends on two questions. How many messages do you carry? And what happens if one is lost or late?</p>
+<ul>
+<li><strong>Few messages, each one important</strong> (such as the stage changes in an autoclave cure cycle): follow all of them.</li>
+<li><strong>Lots of messages, connections that come and go</strong> (such as vehicles): follow a small sample. Late data is normal here, so judge it against how long the vehicle was offline.</li>
+<li><strong>Regular readings from buildings:</strong> counts and a check that each sensor is still reporting are usually enough.</li>
+<li><strong>Safety or regulated work:</strong> keep a full record of the events you must be able to prove, and sample the rest.</li>
+</ul>
+<p>Start small. Count everything, follow a few and keep the odd ones. Follow more only where missing a message would hurt.</p>
+<h2 id="three-mistakes-to-avoid">Three mistakes to avoid</h2>
+<ul>
+<li><strong>Do not give every sensor its own chart line.</strong> It makes monitoring bills explode. Group by type of sensor instead, and keep per-sensor detail in the counts.</li>
+<li><strong>Do not write the readings into the logs.</strong> Log the message number and the reason, nothing more.</li>
+<li><strong>Do not use the sample to prove a message arrived.</strong> The sample shows how things behave. The counts prove what arrived.</li>
+</ul>
+<h2 id="where-each-piece-lives">Where each piece lives</h2>
+<p>Charts and alerts can go in Datadog or CloudWatch. The followed messages can go in OpenTelemetry. The counts can sit in TimescaleDB, next to the data they describe.</p>
+<h2 id="when-data-goes-missing-ask-in-this-order">When data goes missing, ask in this order</h2>
+<ol>
+<li>Do the counts match at every stop?</li>
+<li>Which two stops stop matching?</li>
+<li>Does the test message go missing too?</li>
+<li>Is the data lost, or just late?</li>
+</ol>]]></content:encoded></item>
+<item><title>Out-of-order events quietly corrupt your digital twin</title><link>https://capt-jack-21.github.io/blog/posts/out-of-order-events-and-the-digital-twin/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/out-of-order-events-and-the-digital-twin/</guid><pubDate>Sun, 05 May 2019 09:00:00 +0530</pubDate><description>In an autoclave or a telematics unit, the order of events is part of what they mean. A counter beside the timestamp is how the platform knows what really happened.</description><category>IIoT</category><category>digital twin</category><category>event ordering</category><category>sequence numbers</category><category>MQTT</category><category>telematics</category><category>autoclave</category><content:encoded><![CDATA[<p>Some events only make sense in order. Take an industrial autoclave that cures composite parts. The part goes through a controlled profile of temperature, pressure and vacuum: ramp, dwell, cool. A digital twin follows those stages and decides what is true about the part right now. If "cool" is processed before "dwell", the twin has the cure going backwards, and every decision built on that state (an alert, a quality release, a batch record) is built on something that did not happen.</p>
+<p>A telematics unit has the same weakness. "Ignition off" processed ahead of the last position report ends the trip early. A harsh-braking event that lands after the trip closed gets attached to the wrong journey.</p>
+<p>The rule that follows: <strong>for these systems, the order of events is part of the data, and the platform has to be able to prove it.</strong></p>
+<h2 id="why-events-arrive-out-of-order">Why events arrive out of order</h2>
+<p>Nothing has to be broken for this to happen. Everyday behaviour is enough:</p>
+<ul>
+<li>A device loses its connection, buffers events, and replays them later, mixed with fresh ones.</li>
+<li>A gateway or modem stores and forwards over a different path from live traffic.</li>
+<li>A broker with several partitions, or a pool of parallel consumers, processes messages at different speeds.</li>
+<li>At-least-once delivery means retries, so the same event can arrive twice.</li>
+</ul>
+<p>Every hop can look in-order on its own while the whole path is not.</p>
+<h2 id="why-a-timestamp-is-not-enough">Why a timestamp is not enough</h2>
+<p>The obvious fix is to sort by timestamp. It helps, but it cannot carry the whole job:</p>
+<ul>
+<li>Device clocks drift, start from zero after a cold boot, and jump when they finally sync.</li>
+<li>Two events can share the same millisecond.</li>
+<li>The platform's ingest time says when something arrived, not when it happened.</li>
+</ul>
+<p>A timestamp says roughly <em>when</em>. It does not say what came <em>before</em> what.</p>
+<h2 id="the-fix-a-counter-beside-the-timestamp">The fix: a counter beside the timestamp</h2>
+<p>Every event carries four things, written by the device at the moment of the reading:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source ID</td>
+<td>Which device or unit the sequence belongs to</td>
+</tr>
+<tr>
+<td>Session (boot) number</td>
+<td>Tells a restart apart from a replay, so the counter can safely start again</td>
+</tr>
+<tr>
+<td>Sequence number</td>
+<td>Increments by one for every event from that source in that session</td>
+</tr>
+<tr>
+<td>Timestamp + telemetry</td>
+<td>When it was measured, and the reading itself</td>
+</tr>
+</tbody>
+</table>
+<p>The counter gives the platform something a clock cannot: certainty about order and about what is missing.</p>
+<figure class="diagram"><svg viewBox="0 0 640 276" role="img" aria-label="Events sent in order 1 to 4 arrive as 1, 3, 2, 4. A twin that trusts arrival order goes backwards to DWELL after COOL. A twin that checks sequence numbers keeps COOL, records the hole at 2 and stores the late event in history only." style="width:100%;height:auto;font-family:ui-monospace,Consolas,monospace"><text x="8" y="39" font-size="11" font-weight="700" fill="#0a0a0a">SENT</text><rect x="150" y="14" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="202" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">RAMP</text><text x="202" y="46" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 1</text><rect x="270" y="14" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="322" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DWELL</text><text x="322" y="46" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 2</text><rect x="390" y="14" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="442" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">COOL</text><text x="442" y="46" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 3</text><rect x="510" y="14" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="562" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DONE</text><text x="562" y="46" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 4</text><text x="8" y="109" font-size="11" font-weight="700" fill="#0a0a0a">ARRIVED</text><rect x="150" y="84" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="202" y="101" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">RAMP</text><text x="202" y="116" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 1</text><rect x="270" y="84" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="322" y="101" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">COOL</text><text x="322" y="116" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 3</text><rect x="390" y="84" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="442" y="101" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DWELL</text><text x="442" y="116" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 2</text><rect x="510" y="84" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="562" y="101" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DONE</text><text x="562" y="116" text-anchor="middle" font-size="10" fill="#0a0a0a">seq 4</text><text x="8" y="179" font-size="11" font-weight="700" fill="#0a0a0a">BY ARRIVAL</text><rect x="150" y="154" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="202" y="171" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">RAMP</text><text x="202" y="186" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text><rect x="270" y="154" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="322" y="171" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">COOL</text><text x="322" y="186" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text><rect x="390" y="154" width="104" height="40" rx="8" fill="#0a0a0a" stroke="#0a0a0a" stroke-width="3"/><text x="442" y="171" text-anchor="middle" font-size="12" font-weight="700" fill="#ffde00">DWELL</text><text x="442" y="186" text-anchor="middle" font-size="10" fill="#ffde00">went backwards</text><rect x="510" y="154" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="562" y="171" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DONE</text><text x="562" y="186" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text><text x="8" y="249" font-size="11" font-weight="700" fill="#0a0a0a">WITH SEQ</text><rect x="150" y="224" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="202" y="241" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">RAMP</text><text x="202" y="256" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text><rect x="270" y="224" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="322" y="241" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">COOL</text><text x="322" y="256" text-anchor="middle" font-size="10" fill="#0a0a0a">hole at seq 2</text><rect x="390" y="224" width="104" height="40" rx="8" fill="#ffde00" stroke="#0a0a0a" stroke-width="3"/><text x="442" y="241" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DWELL</text><text x="442" y="256" text-anchor="middle" font-size="10" fill="#0a0a0a">history only</text><rect x="510" y="224" width="104" height="40" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="562" y="241" text-anchor="middle" font-size="12" font-weight="700" fill="#0a0a0a">DONE</text><text x="562" y="256" text-anchor="middle" font-size="10" fill="#0a0a0a">stage ok</text></svg><figcaption>The same four events. Only the version that checks sequence numbers survives the reordering.</figcaption></figure>
+
+<h2 id="what-the-platform-does-with-it">What the platform does with it</h2>
+<p>For each source it remembers the last applied session and sequence, and decides:</p>
+<ul>
+<li><strong>Next in line:</strong> apply it to the twin.</li>
+<li><strong>Duplicate:</strong> the same session and sequence again, so drop it. This makes retries harmless.</li>
+<li><strong>Stale:</strong> a lower sequence than the one already applied. Keep it in history for analysis, but never let it overwrite the current state.</li>
+<li><strong>Gap:</strong> a jump of more than one. Apply it if the use case allows, and record the hole, so the twin knows it is missing something and can flag its own confidence.</li>
+</ul>
+<pre><code class="language-ts">type Evt = { src: string; epoch: number; seq: number; ts: string; data: unknown };
+type Last = { epoch: number; seq: number };
+
+function decide(last: Last | undefined, e: Evt): &quot;apply&quot; | &quot;duplicate&quot; | &quot;stale&quot; | &quot;gap&quot; {
+  if (!last || e.epoch &gt; last.epoch) return &quot;apply&quot;;   // first event, or a new boot session
+  if (e.epoch &lt; last.epoch) return &quot;stale&quot;;
+  if (e.seq === last.seq) return &quot;duplicate&quot;;
+  if (e.seq &lt; last.seq) return &quot;stale&quot;;
+  return e.seq === last.seq + 1 ? &quot;apply&quot; : &quot;gap&quot;;      // gap: apply, but record the hole
+}
+</code></pre>
+<p>For decisions that must not be wrong, add a short <strong>reorder buffer</strong>: hold a gap for a brief window so the missing event can arrive, then release in order. If it never arrives, proceed and mark the hole.</p>
+<h2 id="trade-offs">Trade-offs</h2>
+<ul>
+<li><strong>Device cost:</strong> the counter and session number have to live on the device, and the session number must survive a reboot. That is a firmware change, not just a cloud change.</li>
+<li><strong>Latency vs correctness:</strong> a reorder buffer adds delay. An autoclave stage change should wait for correctness. A live vehicle position can just take the latest.</li>
+<li><strong>Order is per source:</strong> a counter orders one device's events. Across devices there is no global order, and timestamps with a tolerance are the best you have.</li>
+<li><strong>Keep the timestamp:</strong> the counter does not replace it. Time-series storage and analytics still need real time.</li>
+</ul>
+<h2 id="when-a-twin-looks-wrong-check-this-first">When a twin looks wrong, check this first</h2>
+<ol>
+<li>Are there gaps in the sequence for that source?</li>
+<li>Are duplicates being applied twice?</li>
+<li>Did the session number change (a reboot) and get mishandled?</li>
+<li>Did the device clock jump around the time it went wrong?</li>
+</ol>
+<p>Most "the twin is lying" problems turn out to be one of these four.</p>]]></content:encoded></item>
+</channel></rss>

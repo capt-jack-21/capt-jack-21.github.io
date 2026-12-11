@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+<title>Robotics / Embedded · AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/robotics/</link><description>ROS2, ESP32 and firmware: lab notes from the bench.</description><language>en</language><lastBuildDate>Wed, 10 Jun 2026 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/robotics/feed.xml" rel="self" type="application/rss+xml"/>
+<item><title>PumpSentinel: an ESP32 that watches a pump and raises its own work order</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-esp32-pump-health-monitor/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-esp32-pump-health-monitor/</guid><pubDate>Wed, 10 Jun 2026 09:00:00 +0530</pubDate><description>A pump&#x27;s motor current tells you when it is sick. An ESP32-S3 learns what normal looks like, names the fault, and opens a maintenance job without the cloud or an engineer.</description><category>Robotics / Embedded</category><category>ESP32-S3</category><category>Isolation Forest</category><category>ESP-NOW</category><category>LVGL</category><category>edge AI</category><category>condition monitoring</category><content:encoded><![CDATA[<p>A pump rarely fails without warning. Before it goes, the motor works harder or differently, and you can see that in the electric current it draws. PumpSentinel is my bench build that listens to that current, decides whether the pump looks healthy, and, if it does not, asks for a maintenance job to be created. It runs on an ESP32-S3.</p>
+<h2 id="listen-to-the-motor-not-the-pump">Listen to the motor, not the pump</h2>
+<p>One clamp-on current sensor goes around the supply line. Nothing is cut and nothing goes inside the pump. The idea is simple: the load tells the story. A pump running dry, one swallowing mud and one with a locked rotor each change how much current the motor draws.</p>
+<p>The sensor is sampled 1,000 times a second. Every 400 samples form a window, and windows overlap by half. Each window is boiled down to five numbers: RMS current (the average strength), peak current, crest factor (how spiky the wave is), rate of change, and zero-crossing rate.</p>
+<h2 id="three-layers-on-one-chip">Three layers on one chip</h2>
+<p>No single check catches everything, so there are three, and each covers what the others miss.</p>
+<ul>
+<li><strong>Self-calibration at boot.</strong> The first 32 samples at normal load build the model in memory. There is nothing to configure.</li>
+<li><strong>Layer 1, Z-score.</strong> Flags a sudden jump away from the baseline the pump set at boot.</li>
+<li><strong>Layer 2, Isolation Forest.</strong> This is the machine learning part. It is unsupervised, with 10 small trees of depth 8, reading RMS, crest factor and rate of change. It gives an anomaly score from 0.0 to 1.0. It needs no labelled faults and no rules to write.</li>
+<li><strong>Layer 3, signature match.</strong> Current zones put a name on the problem.</li>
+</ul>
+<p>All of it runs on the one ESP32-S3, spread across both cores with FreeRTOS tasks.</p>
+<h2 id="current-zones-named-faults">Current zones, named faults</h2>
+<table>
+<thead>
+<tr>
+<th>Current</th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.5 A or less</td>
+<td>Dry run. No load, flagged at once.</td>
+</tr>
+<tr>
+<td>5.0 to 6.6 A</td>
+<td>Normal for this pump.</td>
+</tr>
+<tr>
+<td>6.7 to 7.0 A</td>
+<td>Warning. Load is climbing.</td>
+</tr>
+<tr>
+<td>7.1 to 7.5 A</td>
+<td>Mud ingestion. Heavy, gritty load.</td>
+</tr>
+<tr>
+<td>7.6 A or more</td>
+<td>Rotor stall. Confirmed fault.</td>
+</tr>
+</tbody>
+</table>
+<p>These zones were calibrated on a bench load bank with one pump. For your own motor, recalibrate for its current range. The numbers mean something only against how that pump behaves when healthy.</p>
+<h2 id="from-stall-to-work-order">From stall to work order</h2>
+<p>The sensor node and the touchscreen talk over ESP-NOW, a direct ESP32-to-ESP32 link with no router in between. The screen is a 4.3 inch touch HMI drawn with LVGL, showing health score, RMS current, crest factor, rate of change and anomaly score live.</p>
+<p>When a rotor stall is confirmed and held past its debounce window:</p>
+<ol>
+<li>The node joins WiFi and posts an alert to a webhook (an n8n workflow in this build).</li>
+<li>The workflow opens a reactive maintenance job in the CAFM system.</li>
+<li>The job id and number come back over ESP-NOW to the HMI.</li>
+<li>The operator sees the job on the HMI's CAFM tab.</li>
+</ol>
+<p>A 30 minute cooldown stops duplicate jobs. Everything before the stall runs with no router and no internet, which is the point of doing the thinking at the edge.</p>
+<h2 id="caveats">Caveats</h2>
+<p>This is a working prototype, not a certified safety system. It was tested on a bench with one pump.</p>
+<h2 id="read-the-code">Read the code</h2>
+<p>Firmware for both nodes, the ESP-NOW protocol and the HMI are open source under the MIT licence at github.com/capt-jack-21/pumpsentinel. Built with ESP-IDF, FreeRTOS, ESP-NOW, LVGL v8, an Isolation Forest and an n8n webhook.</p>]]></content:encoded></item>
+</channel></rss>
