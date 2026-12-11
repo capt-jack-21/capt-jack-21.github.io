@@ -1,6 +1,31 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
-<title>AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/</link><description>Problems solved, decisions made and notes from the bench.</description><language>en</language><lastBuildDate>Wed, 14 Oct 2026 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/feed.xml" rel="self" type="application/rss+xml"/>
+<title>AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/</link><description>Problems solved, decisions made and notes from the bench.</description><language>en</language><lastBuildDate>Thu, 05 Nov 2026 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/feed.xml" rel="self" type="application/rss+xml"/>
+<item><title>Lab notes: debouncing a valve controller input</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-debouncing-a-valve-controller-input/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-debouncing-a-valve-controller-input/</guid><pubDate>Thu, 05 Nov 2026 09:00:00 +0530</pubDate><description>A limit switch on an irrigation valve can report open, closed, open, closed within a few milliseconds of one movement. The fix is part hardware, part a few lines of firmware, plus a check that the valve really moved.</description><category>Robotics / Embedded</category><category>firmware</category><category>debouncing</category><category>digital inputs</category><category>valves</category><category>irrigation</category><category>embedded</category><content:encoded><![CDATA[<p>An irrigation valve controller drives a valve and reads its limit switch to confirm the valve opened. Read that switch naively and one opening can show up as a dozen state changes. The valve moved once. The switch contact bounced.</p>
+<h2 id="why-inputs-bounce">Why inputs bounce</h2>
+<p>A mechanical contact does not close cleanly. It touches, springs apart and touches again for a few milliseconds. A microcontroller reads fast enough to see every one of those as a real change. Long cable runs out to a field add electrical noise on top.</p>
+<h2 id="the-hardware-half">The hardware half</h2>
+<ul>
+<li><strong>An RC filter and a Schmitt trigger input</strong> smooth the edges and stop a slowly changing voltage from being read as both states.</li>
+<li><strong>An optocoupler</strong> on field inputs keeps a long cable's surges away from the microcontroller.</li>
+</ul>
+<p>This removes most of the noise. It does not remove the bounce.</p>
+<h2 id="the-firmware-half">The firmware half</h2>
+<p>Sample the input on a timer, every 5 ms, and only accept a new state once it has held for several samples in a row:</p>
+<pre><code class="language-c">typedef struct { bool stable; uint8_t count; } debounce_t;
+
+/* call every 5 ms; returns the debounced state */
+bool debounce(debounce_t *d, bool raw, uint8_t needed)
+{
+    if (raw == d-&gt;stable) { d-&gt;count = 0; return d-&gt;stable; }
+    if (++d-&gt;count &gt;= needed) { d-&gt;stable = raw; d-&gt;count = 0; }
+    return d-&gt;stable;
+}
+</code></pre>
+<p>With <code>needed</code> set to 6, a change has to hold for 30 ms. One opening, one state change.</p>
+<h2 id="the-check-that-matters-more">The check that matters more</h2>
+<p>A clean input still does not prove the valve moved. After commanding <em>open</em>, the firmware should wait for the debounced switch to confirm it within a set time. If it does not, the controller should raise a fault instead of carrying on as if water were flowing.</p>
+<p>Debouncing makes the signal honest. The confirm timeout makes the controller honest.</p>]]></content:encoded></item>
 <item><title>Write the evals before the prompt</title><link>https://capt-jack-21.github.io/blog/posts/write-the-evals-before-the-prompt/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/write-the-evals-before-the-prompt/</guid><pubDate>Wed, 14 Oct 2026 09:00:00 +0530</pubDate><description>Most agent projects start by polishing a prompt and test it later, if at all. Starting with a small set of graded test questions changes what you build and tells you when a change made things worse.</description><category>Agentic AI</category><category>agents</category><category>evals</category><category>testing</category><category>prompt engineering</category><category>LLM</category><content:encoded><![CDATA[<p>The usual way to build an agent: write a prompt, try a few questions by hand, tweak the wording, try again. It feels like progress. It is guessing, because nothing tells you whether the last change helped one question and broke three others.</p>
 <p><strong>Write the tests first.</strong> Twenty real questions with known good answers, before the first line of the prompt.</p>
 <h2 id="what-goes-in-the-first-twenty">What goes in the first twenty</h2>
@@ -416,6 +441,109 @@ his cur
 <li>How many points carry no tags beyond <code>point</code>?</li>
 </ol>
 <p>A building that passes these four is ready for dashboards, fault rules and analytics that work the same way on the next site.</p>]]></content:encoded></item>
+<item><title>Medallion layers for telemetry: running your data like a factory</title><link>https://capt-jack-21.github.io/blog/posts/medallion-layers-for-telemetry-running-your-data-like-a-factory/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/medallion-layers-for-telemetry-running-your-data-like-a-factory/</guid><pubDate>Tue, 12 Mar 2024 09:00:00 +0530</pubDate><description>Bronze, silver and gold sound like marketing. For sensor data they work like a factory: goods in, a production line, and finished goods out. Here are the stations in each layer, step by step, worked through for a packaging line, an office building and a vehicle fleet.</description><category>Software Architecture</category><category>data architecture</category><category>medallion</category><category>telemetry</category><category>data quality</category><category>TimescaleDB</category><category>data lake</category><content:encoded><![CDATA[<p>A factory does not let raw material go straight onto the shipping truck. It comes in at goods-in, gets checked and logged, moves down a production line through fixed stations, and only then is packed and shipped. If a batch turns out bad, the factory can trace it back to the delivery it came from.</p>
+<p>Sensor data needs the same discipline. "Medallion architecture" is the usual name for it: three layers called <strong>bronze</strong>, <strong>silver</strong> and <strong>gold</strong>. Forget the names for a moment and think of them as:</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Factory version</th>
+<th>What it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bronze</td>
+<td>Goods-in</td>
+<td>Every message exactly as the device sent it</td>
+</tr>
+<tr>
+<td>Silver</td>
+<td>Production line</td>
+<td>One clean, trusted reading per point per moment</td>
+</tr>
+<tr>
+<td>Gold</td>
+<td>Finished goods</td>
+<td>The numbers people actually look at</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The rule: data only moves forward, and every layer can be rebuilt from the one before it.</strong></p>
+<figure class="diagram"><svg viewBox="0 0 640 200" role="img" aria-label="Data flows from goods-in (bronze) through a production line (silver) to finished goods (gold). A quality check counts what enters and leaves each layer." style="width:100%;height:auto;font-family:ui-monospace,Consolas,monospace"><rect x="10" y="20" width="180" height="96" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="100" y="44" text-anchor="middle" font-size="13" font-weight="700" fill="#0a0a0a">BRONZE</text><text x="100" y="62" text-anchor="middle" font-size="10" fill="#0a0a0a">goods-in</text><text x="100" y="84" text-anchor="middle" font-size="10" fill="#0a0a0a">receive · stamp</text><text x="100" y="100" text-anchor="middle" font-size="10" fill="#0a0a0a">store · count</text><rect x="230" y="20" width="180" height="96" rx="8" fill="#ffde00" stroke="#0a0a0a" stroke-width="3"/><text x="320" y="44" text-anchor="middle" font-size="13" font-weight="700" fill="#0a0a0a">SILVER</text><text x="320" y="62" text-anchor="middle" font-size="10" fill="#0a0a0a">production line</text><text x="320" y="84" text-anchor="middle" font-size="10" fill="#0a0a0a">decode · normalise · dedupe</text><text x="320" y="100" text-anchor="middle" font-size="10" fill="#0a0a0a">map · validate · reorder</text><rect x="450" y="20" width="180" height="96" rx="8" fill="#fff" stroke="#0a0a0a" stroke-width="3"/><text x="540" y="44" text-anchor="middle" font-size="13" font-weight="700" fill="#0a0a0a">GOLD</text><text x="540" y="62" text-anchor="middle" font-size="10" fill="#0a0a0a">finished goods</text><text x="540" y="84" text-anchor="middle" font-size="10" fill="#0a0a0a">roll up · define KPIs</text><text x="540" y="100" text-anchor="middle" font-size="10" fill="#0a0a0a">shape for users</text><path d="M190 68L230 68" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M410 68L450 68" stroke="#0a0a0a" stroke-width="3" fill="none" stroke-linecap="round"/><rect x="10" y="144" width="620" height="40" rx="8" fill="#0a0a0a" stroke="#0a0a0a" stroke-width="3"/><text x="320" y="169" text-anchor="middle" font-size="12" font-weight="700" fill="#ffde00">QUALITY CONTROL · count in and out of every layer · quarantine, never delete</text></svg><figcaption>Three layers, each a set of stations, with one quality check running across all of them.</figcaption></figure>
+
+<h2 id="bronze-goods-in">Bronze: goods-in</h2>
+<p>Goods-in does not fix anything. It accepts the delivery, writes down what arrived and when, and puts it on the shelf.</p>
+<ol>
+<li><strong>Receive as-is.</strong> Keep the raw payload byte for byte, even if it looks broken.</li>
+<li><strong>Stamp it.</strong> Add the time it was received, the topic or source, and the device ID.</li>
+<li><strong>Store it append-only.</strong> Cheap object storage, split by date and source. Nothing is ever edited here.</li>
+<li><strong>Count it.</strong> Messages per device per time window, so you can later prove what arrived.</li>
+</ol>
+<p><strong>Why it pays off:</strong> when someone finds a wrong scaling factor six months later, you fix the decoder and replay bronze. Without bronze, a bad decode is permanent.</p>
+<h2 id="silver-the-production-line">Silver: the production line</h2>
+<p>This is where the work happens. Each station does one job, in a fixed order.</p>
+<ol>
+<li><strong>Decode.</strong> Turn payloads into values: JSON fields, Modbus registers, BACnet present values, binary frames.</li>
+<li><strong>Normalise.</strong> One unit per quantity (kW, not a mix of W and kW), one time zone (UTC), and both timestamps kept: when it was measured and when it arrived.</li>
+<li><strong>Remove duplicates.</strong> Retries mean the same message can arrive twice. Use a key such as device, boot number and sequence number.</li>
+<li><strong>Map to meaning.</strong> Link each value to its point, equipment and site. A value with no point is like a part with no work order.</li>
+<li><strong>Validate, but flag rather than delete.</strong> A temperature of 900 °C in an office gets a quality flag, not the bin. Someone may need to see it.</li>
+<li><strong>Put things in order.</strong> Late and out-of-order readings are slotted into the right place by measurement time, not arrival time.</li>
+</ol>
+<p>Anything that fails a station goes to a <strong>quarantine</strong> table with the reason, like a reject bin next to the line. It can be fixed and sent through again.</p>
+<h2 id="gold-finished-goods">Gold: finished goods</h2>
+<p>Gold is shaped around the people who use it.</p>
+<ol>
+<li><strong>Roll up.</strong> Hourly and daily averages, minimums, maximums and totals.</li>
+<li><strong>Define the numbers once.</strong> Energy per square metre, uptime, OEE: each written down and calculated in exactly one place.</li>
+<li><strong>Shape for each customer.</strong> A dashboard, a monthly report, an AI agent answering questions. Each gets tables built for its questions.</li>
+</ol>
+<p>Gold changes whenever the questions change, which is fine, because it can always be rebuilt from silver.</p>
+<h2 id="case-study-1-a-packaging-line">Case study 1: a packaging line</h2>
+<p>A gateway reads a packaging machine's PLC and publishes once a second: a state code, a good-parts counter and a reject counter. The plant wants OEE per shift.</p>
+<ul>
+<li><strong>Bronze:</strong> every message stored as sent.</li>
+<li><strong>Silver:</strong> state codes mapped to <em>running</em>, <em>stopped</em> or <em>changeover</em> using that machine model's code table. Counters turned into parts per interval. The counters reset at the start of every shift, so a sudden drop to zero is treated as a reset, not as minus five thousand parts.</li>
+<li><strong>Gold:</strong> availability, performance and quality per shift, multiplied into OEE, with the definitions written down so every plant calculates it the same way.</li>
+</ul>
+<p><strong>What went wrong first:</strong> counter resets producing negative production. Fixed in silver, once, for every machine.</p>
+<h2 id="case-study-2-an-office-building">Case study 2: an office building</h2>
+<p>A building supervisor provides air handler and room readings, and energy meters are read over Modbus. The owner wants energy per floor and a breakdown for each tenant.</p>
+<ul>
+<li><strong>Bronze:</strong> readings stored per source, as received.</li>
+<li><strong>Silver:</strong> units unified (some meters report W, others kW; some rooms in °F). Meter totals turned into consumption per interval. Every meter linked to its floor and tenant.</li>
+<li><strong>Gold:</strong> kWh per floor per day, night-time base load against daytime use, and monthly totals per tenant.</li>
+</ul>
+<p><strong>What went wrong first:</strong> a replaced meter started counting from zero, which looked like a huge negative reading. Silver now treats a drop in a cumulative meter as a meter change and starts a new series.</p>
+<h2 id="case-study-3-a-vehicle-fleet">Case study 3: a vehicle fleet</h2>
+<p>Telematics units send position, ignition and fuel data. Units in poor coverage buffer for hours and then send everything at once.</p>
+<ul>
+<li><strong>Bronze:</strong> messages stored with both the device time and the arrival time.</li>
+<li><strong>Silver:</strong> readings ordered by device, boot number and sequence number, duplicates removed, and GPS jitter filtered out while the vehicle stands still. Trips assembled from ignition on to ignition off.</li>
+<li><strong>Gold:</strong> trips, distance, idle time and fuel use per vehicle per day.</li>
+</ul>
+<p><strong>What went wrong first:</strong> late data arriving after a day's report was built. Gold is now rebuilt for any day that receives late readings.</p>
+<h2 id="where-each-layer-lives">Where each layer lives</h2>
+<ul>
+<li><strong>Bronze:</strong> object storage such as Amazon S3 or Azure Data Lake Storage, as raw files or Parquet.</li>
+<li><strong>Silver:</strong> a time-series table, such as a TimescaleDB hypertable, or a lakehouse table.</li>
+<li><strong>Gold:</strong> rollups close to the users, such as TimescaleDB continuous aggregates or tables built for a dashboard.</li>
+</ul>
+<h2 id="three-rules-that-keep-the-factory-running">Three rules that keep the factory running</h2>
+<ul>
+<li><strong>Data only moves forward.</strong> Gold never writes back into silver, and nothing edits bronze.</li>
+<li><strong>Every layer can be rebuilt from the one before.</strong> If it cannot, the pipeline has hidden state, and one day that state will be wrong.</li>
+<li><strong>Count in and out at every layer.</strong> If bronze received 10,000 messages and silver holds 9,950, the other 50 must be in quarantine or explained as duplicates.</li>
+</ul>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>Bronze is your insurance. Keep it boring, cheap and untouched, and you can always start again.</li>
+<li>Most of the real work, and most of the bugs, live in silver. Give each step one job and keep them in order.</li>
+<li>Flag bad data, don't delete it. Someone will want to look at it later, usually when something has gone wrong.</li>
+<li>Write down what each gold number means, once, and calculate it in one place.</li>
+<li>If you can't rebuild a layer from the one below it, fix that before you add anything new.</li>
+</ul>]]></content:encoded></item>
 <item><title>Where did my IoT data go? Tracking it without tracking everything</title><link>https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/where-did-my-iot-data-go/</guid><pubDate>Wed, 14 Feb 2024 09:00:00 +0530</pubDate><description>You cannot follow every message from a sensor to a database. You do not need to. Here is a simple way to know where data goes missing.</description><category>IIoT</category><category>observability</category><category>MQTT</category><category>TimescaleDB</category><category>OpenTelemetry</category><category>data lineage</category><content:encoded><![CDATA[<p>Think about a parcel. You can see each stop it passed through, so when it goes missing you know where to look.</p>
 <p>Data from a sensor makes a similar trip. It leaves the sensor, passes through a <strong>broker</strong> (the post office for messages), then splits in two: a <strong>live path</strong> that feeds dashboards, and a <strong>storage path</strong> that keeps history. Both end up in a database. When a number is missing on a screen, the question is always the same: <em>where did it go?</em></p>
 <p>You could follow every single message the way a courier tracks a parcel. With thousands of messages a second, that costs far too much, and the tracking itself slows down the system it is watching. The good news is that you do not need it.</p>
@@ -638,6 +766,72 @@ uint32_t next_boot_number(void)
 <li><strong>An erase resets the counter.</strong> The fallback above wipes NVS, and so does a full flash erase when you reflash. The counter drops back to 1, and the platform sees a boot number going backwards. Decide what that means on the platform side: I treat it as the start of a new life for the device, and log it, rather than throwing its messages away as stale.</li>
 </ul>
 <p>For what the platform does with these two numbers, see <a href="../out-of-order-events-and-the-digital-twin/">Out-of-order events quietly corrupt your digital twin</a>.</p>]]></content:encoded></item>
+<item><title>AWS IoT Core provisioning, part 2: fleet provisioning by claim</title><link>https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-2-fleet-provisioning-by-claim/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-2-fleet-provisioning-by-claim/</guid><pubDate>Tue, 09 May 2023 09:00:00 +0530</pubDate><description>Every device ships with the same claim certificate and swaps it for its own identity on first boot. Here is the whole flow, the AWS pieces it needs, and how to stop one leaked claim from becoming a fleet of fake devices.</description><category>IIoT</category><category>AWS IoT Core</category><category>fleet provisioning</category><category>provisioning templates</category><category>Lambda</category><category>X.509</category><category>security</category><content:encoded><![CDATA[<p>In <a href="../aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity/">part 1</a> I mapped out the six ways a device can get its identity in AWS IoT Core. This part goes through the one I reach for when the factory cannot give every device its own certificate: <strong>fleet provisioning by claim</strong>.</p>
+<p>The idea is simple. Every device ships with the same <em>claim</em> certificate. That certificate can do almost nothing, except ask AWS IoT for a real identity. On first boot, the device uses it once, gets its own certificate, and never uses the claim again.</p>
+<h2 id="the-pieces-on-the-aws-side">The pieces on the AWS side</h2>
+<ul>
+<li><strong>The claim certificate and its policy.</strong> The policy allows only the provisioning topics, nothing else.</li>
+<li><strong>A provisioning template.</strong> It says what to create for a new device: a thing, an activated certificate, and the policy that device will use from then on.</li>
+<li><strong>An IAM role</strong> that lets AWS IoT create those resources on your behalf.</li>
+<li><strong>A pre-provisioning hook</strong> (optional, but I always add one). A Lambda function that sees each request and can say no.</li>
+</ul>
+<p>A minimal template:</p>
+<pre><code class="language-json">{
+  &quot;Parameters&quot;: {
+    &quot;SerialNumber&quot;: { &quot;Type&quot;: &quot;String&quot; },
+    &quot;AWS::IoT::Certificate::Id&quot;: { &quot;Type&quot;: &quot;String&quot; }
+  },
+  &quot;Resources&quot;: {
+    &quot;thing&quot;: {
+      &quot;Type&quot;: &quot;AWS::IoT::Thing&quot;,
+      &quot;Properties&quot;: { &quot;ThingName&quot;: { &quot;Fn::Join&quot;: [&quot;&quot;, [&quot;pump-&quot;, { &quot;Ref&quot;: &quot;SerialNumber&quot; }]] } }
+    },
+    &quot;certificate&quot;: {
+      &quot;Type&quot;: &quot;AWS::IoT::Certificate&quot;,
+      &quot;Properties&quot;: { &quot;CertificateId&quot;: { &quot;Ref&quot;: &quot;AWS::IoT::Certificate::Id&quot; }, &quot;Status&quot;: &quot;Active&quot; }
+    },
+    &quot;policy&quot;: {
+      &quot;Type&quot;: &quot;AWS::IoT::Policy&quot;,
+      &quot;Properties&quot;: { &quot;PolicyName&quot;: &quot;DevicePolicy&quot; }
+    }
+  }
+}
+</code></pre>
+<h2 id="the-flow-on-the-device">The flow on the device</h2>
+<p>All of it happens over MQTT, connected with the claim certificate.</p>
+<p><strong>1. Get a certificate.</strong> The device has two options:</p>
+<ul>
+<li>Publish to <code>$aws/certificates/create/json</code>. AWS makes a new key and certificate and sends both back.</li>
+<li>Publish a certificate signing request to <code>$aws/certificates/create-from-csr/json</code>. The device makes its own key and AWS only signs it.</li>
+</ul>
+<p>I use the second. The private key is born on the device and never crosses the network.</p>
+<p>Either way, the answer on the <code>/accepted</code> topic includes the certificate and a <strong>certificate ownership token</strong>, a short-lived proof that this connection asked for this certificate.</p>
+<p><strong>2. Register it.</strong> The device publishes to <code>$aws/provisioning-templates/&lt;template&gt;/provision/json</code> with the token and its own details:</p>
+<pre><code class="language-json">{
+  &quot;certificateOwnershipToken&quot;: &quot;...&quot;,
+  &quot;parameters&quot;: { &quot;SerialNumber&quot;: &quot;A1B2C3&quot; }
+}
+</code></pre>
+<p>AWS IoT runs the pre-provisioning hook, then the template. The answer names the new thing.</p>
+<p><strong>3. Switch.</strong> The device stores its new certificate safely, disconnects, and connects again with it. From now on it is <code>pump-A1B2C3</code>, with its own policy.</p>
+<p>Subscribe to the <code>/accepted</code> and <code>/rejected</code> topics for each step <em>before</em> publishing, or the answer can arrive before anyone is listening.</p>
+<h2 id="stopping-a-leaked-claim">Stopping a leaked claim</h2>
+<p>The weak point is obvious: every device carries the same claim. If someone pulls it out of one device, they can ask for as many identities as they like. Four defences, used together:</p>
+<ul>
+<li><strong>Check every request in the hook.</strong> Compare the serial number with a list of devices you actually built, and refuse anything else. Mark each serial as used, so it cannot be provisioned twice.</li>
+<li><strong>Keep the claim policy tiny.</strong> Only the provisioning topics, for only this template.</li>
+<li><strong>Tie names to identity.</strong> Make the device policy use <code>${iot:Connection.Thing.ThingName}</code>, so a device can only publish under its own name. That needs the client ID to match the thing name.</li>
+<li><strong>Watch the rate.</strong> A burst of provisioning requests at 3 a.m. is not a factory. Alert on it, and be ready to replace the claim certificate.</li>
+</ul>
+<h2 id="when-it-fits">When it fits</h2>
+<p>Fleet provisioning by claim fits devices that cannot get a unique certificate on the production line, and that will first boot somewhere with an internet connection and nobody around. If an installer with a phone is present at setup, the trusted user variant, covered later in the series, avoids shipping a shared secret at all.</p>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>Let the device make its own key. If AWS sends a private key over the network, that is one more place it can leak.</li>
+<li>The claim certificate is a shared secret, so treat it like one. Give it the smallest policy you can, and plan for the day it gets out.</li>
+<li>The pre-provisioning hook is where you really decide who gets in. Without it, anyone holding the claim does.</li>
+<li>Subscribe to the answer topics before you publish. It sounds obvious, and it is still an easy one to miss.</li>
+</ul>]]></content:encoded></item>
 <item><title>Modbus register maps: word order, scaling and the off-by-one</title><link>https://capt-jack-21.github.io/blog/posts/modbus-register-maps-word-order-scaling-and-the-off-by-one/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/modbus-register-maps-word-order-scaling-and-the-off-by-one/</guid><pubDate>Tue, 18 Apr 2023 09:00:00 +0530</pubDate><description>A Modbus meter returns plausible numbers that are wrong. Almost always the cause is one of four things in the register map. Here is how to spot each one.</description><category>IIoT</category><category>Modbus</category><category>energy meters</category><category>register maps</category><category>industrial protocols</category><category>data quality</category><content:encoded><![CDATA[<p>Modbus is simple: you ask a device for a block of 16-bit registers and it sends them back. The trouble is that the registers are just numbers. What they mean lives in a PDF register map, and every vendor writes theirs a little differently.</p>
 <p>When a meter reads 3.2 billion kW, or 23.4 where you expected 234, the protocol is fine. The map was read wrongly. These four cause most of it.</p>
 <h2 id="1-the-off-by-one">1. The off-by-one</h2>

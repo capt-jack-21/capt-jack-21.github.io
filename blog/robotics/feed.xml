@@ -1,6 +1,31 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
-<title>Robotics / Embedded · AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/robotics/</link><description>ROS2, ESP32 and firmware: lab notes from the bench.</description><language>en</language><lastBuildDate>Wed, 10 Jun 2026 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/robotics/feed.xml" rel="self" type="application/rss+xml"/>
+<title>Robotics / Embedded · AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/robotics/</link><description>ROS2, ESP32 and firmware: lab notes from the bench.</description><language>en</language><lastBuildDate>Thu, 05 Nov 2026 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/robotics/feed.xml" rel="self" type="application/rss+xml"/>
+<item><title>Lab notes: debouncing a valve controller input</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-debouncing-a-valve-controller-input/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-debouncing-a-valve-controller-input/</guid><pubDate>Thu, 05 Nov 2026 09:00:00 +0530</pubDate><description>A limit switch on an irrigation valve can report open, closed, open, closed within a few milliseconds of one movement. The fix is part hardware, part a few lines of firmware, plus a check that the valve really moved.</description><category>Robotics / Embedded</category><category>firmware</category><category>debouncing</category><category>digital inputs</category><category>valves</category><category>irrigation</category><category>embedded</category><content:encoded><![CDATA[<p>An irrigation valve controller drives a valve and reads its limit switch to confirm the valve opened. Read that switch naively and one opening can show up as a dozen state changes. The valve moved once. The switch contact bounced.</p>
+<h2 id="why-inputs-bounce">Why inputs bounce</h2>
+<p>A mechanical contact does not close cleanly. It touches, springs apart and touches again for a few milliseconds. A microcontroller reads fast enough to see every one of those as a real change. Long cable runs out to a field add electrical noise on top.</p>
+<h2 id="the-hardware-half">The hardware half</h2>
+<ul>
+<li><strong>An RC filter and a Schmitt trigger input</strong> smooth the edges and stop a slowly changing voltage from being read as both states.</li>
+<li><strong>An optocoupler</strong> on field inputs keeps a long cable's surges away from the microcontroller.</li>
+</ul>
+<p>This removes most of the noise. It does not remove the bounce.</p>
+<h2 id="the-firmware-half">The firmware half</h2>
+<p>Sample the input on a timer, every 5 ms, and only accept a new state once it has held for several samples in a row:</p>
+<pre><code class="language-c">typedef struct { bool stable; uint8_t count; } debounce_t;
+
+/* call every 5 ms; returns the debounced state */
+bool debounce(debounce_t *d, bool raw, uint8_t needed)
+{
+    if (raw == d-&gt;stable) { d-&gt;count = 0; return d-&gt;stable; }
+    if (++d-&gt;count &gt;= needed) { d-&gt;stable = raw; d-&gt;count = 0; }
+    return d-&gt;stable;
+}
+</code></pre>
+<p>With <code>needed</code> set to 6, a change has to hold for 30 ms. One opening, one state change.</p>
+<h2 id="the-check-that-matters-more">The check that matters more</h2>
+<p>A clean input still does not prove the valve moved. After commanding <em>open</em>, the firmware should wait for the debounced switch to confirm it within a set time. If it does not, the controller should raise a fault instead of carrying on as if water were flowing.</p>
+<p>Debouncing makes the signal honest. The confirm timeout makes the controller honest.</p>]]></content:encoded></item>
 <item><title>PumpSentinel: an ESP32 that watches a pump and raises its own work order</title><link>https://capt-jack-21.github.io/blog/posts/lab-notes-esp32-pump-health-monitor/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/lab-notes-esp32-pump-health-monitor/</guid><pubDate>Wed, 10 Jun 2026 09:00:00 +0530</pubDate><description>A pump&#x27;s motor current tells you when it is sick. An ESP32-S3 learns what normal looks like, names the fault, and opens a maintenance job without the cloud or an engineer.</description><category>Robotics / Embedded</category><category>ESP32-S3</category><category>Isolation Forest</category><category>ESP-NOW</category><category>LVGL</category><category>edge AI</category><category>condition monitoring</category><content:encoded><![CDATA[<p>A pump rarely fails without warning. Before it goes, the motor works harder or differently, and you can see that in the electric current it draws. PumpSentinel is my bench build that listens to that current, decides whether the pump looks healthy, and, if it does not, asks for a maintenance job to be created. It runs on an ESP32-S3.</p>
 <h2 id="listen-to-the-motor-not-the-pump">Listen to the motor, not the pump</h2>
 <p>One clamp-on current sensor goes around the supply line. Nothing is cut and nothing goes inside the pump. The idea is simple: the load tells the story. A pump running dry, one swallowing mud and one with a locked rotor each change how much current the motor draws.</p>

@@ -1,5 +1,15 @@
 [
  {
+  "slug": "lab-notes-debouncing-a-valve-controller-input",
+  "title": "Lab notes: debouncing a valve controller input",
+  "theme": "robotics",
+  "themeName": "Robotics / Embedded",
+  "color": "#ffd400",
+  "type": "Lab notes",
+  "mins": 1,
+  "placeholder": false
+ },
+ {
   "slug": "write-the-evals-before-the-prompt",
   "title": "Write the evals before the prompt",
   "theme": "ai",
@@ -80,6 +90,16 @@
   "placeholder": false
  },
  {
+  "slug": "medallion-layers-for-telemetry-running-your-data-like-a-factory",
+  "title": "Medallion layers for telemetry: running your data like a factory",
+  "theme": "arch",
+  "themeName": "Software Architecture",
+  "color": "#ffd400",
+  "type": "Teardown",
+  "mins": 6,
+  "placeholder": false
+ },
+ {
   "slug": "where-did-my-iot-data-go",
   "title": "Where did my IoT data go? Tracking it without tracking everything",
   "theme": "iiot",
@@ -127,6 +147,16 @@
   "color": "#ffd400",
   "type": "Lab notes",
   "mins": 2,
+  "placeholder": false
+ },
+ {
+  "slug": "aws-iot-core-provisioning-part-2-fleet-provisioning-by-claim",
+  "title": "AWS IoT Core provisioning, part 2: fleet provisioning by claim",
+  "theme": "iiot",
+  "themeName": "IIoT",
+  "color": "#ffd400",
+  "type": "Teardown",
+  "mins": 4,
   "placeholder": false
  },
  {
