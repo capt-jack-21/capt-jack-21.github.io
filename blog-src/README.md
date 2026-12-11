@@ -22,7 +22,7 @@ When it is ready, delete the `status: draft` line, then commit and push. The Git
 |---|---|---|
 | title | yes | |
 | theme | yes | `iiot`, `ai`, `robotics`, `arch` (see `THEMES` in build.py) |
-| section | no | A sub-section inside the theme page, for themes that have them (see `SECTIONS` in build.py). IIoT: `protocols`, `devices`, `edge`, `data`. Software Architecture: `timeseries`, `pipelines`, `saas`, `cloud`. Agentic AI: `tools`, `safety`, `evals`, `architecture`. |
+| section | no | A sub-section inside the theme page, for themes that have them (see `SECTIONS` in build.py). IIoT: `protocols`, `devices`, `edge`, `data`. Software Architecture: `timeseries`, `pipelines`, `saas`, `cloud`. Agentic AI: `tools`, `safety`, `evals`, `architecture`, `factory`. |
 | type | yes | `problem`, `decision`, `teardown`, `lab`, `opinion` |
 | date | yes | `2026-12-14`, or `2026-12` for a month. A future date keeps the post hidden until that day. |
 | summary | yes | One or two sentences. Used on cards, in search results and for Google and LinkedIn. |

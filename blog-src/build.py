@@ -371,6 +371,7 @@ SECTIONS = {
         "safety": "Safety and governance",
         "evals": "Evals and quality",
         "architecture": "Agent architecture",
+        "factory": "Agentic software factory",
     },
 }
 
