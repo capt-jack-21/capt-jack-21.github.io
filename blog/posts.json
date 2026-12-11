@@ -20,6 +20,16 @@
   "placeholder": false
  },
  {
+  "slug": "decision-time-series-in-postgres-with-timescaledb",
+  "title": "Decision record: keeping time-series in Postgres with TimescaleDB",
+  "theme": "arch",
+  "themeName": "Software Architecture",
+  "color": "#ffd400",
+  "type": "Decision record",
+  "mins": 2,
+  "placeholder": false
+ },
+ {
   "slug": "where-did-my-iot-data-go",
   "title": "Where did my IoT data go? Tracking it without tracking everything",
   "theme": "iiot",

@@ -1,4 +1,51 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
-<title>Software Architecture · AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/arch/</link><description>Design decisions, trade-offs and patterns for platforms that have to last.</description><language>en</language><lastBuildDate></lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/arch/feed.xml" rel="self" type="application/rss+xml"/>
+<title>Software Architecture · AV Connected · Blog</title><link>https://capt-jack-21.github.io/blog/arch/</link><description>Design decisions, trade-offs and patterns for platforms that have to last.</description><language>en</language><lastBuildDate>Wed, 18 Jun 2025 09:00:00 +0530</lastBuildDate><atom:link href="https://capt-jack-21.github.io/blog/arch/feed.xml" rel="self" type="application/rss+xml"/>
+<item><title>Decision record: keeping time-series in Postgres with TimescaleDB</title><link>https://capt-jack-21.github.io/blog/posts/decision-time-series-in-postgres-with-timescaledb/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/decision-time-series-in-postgres-with-timescaledb/</guid><pubDate>Wed, 18 Jun 2025 09:00:00 +0530</pubDate><description>Why I keep sensor history in the same Postgres database as everything else, using TimescaleDB, and when I would choose a separate time-series database instead.</description><category>Software Architecture</category><category>TimescaleDB</category><category>PostgreSQL</category><category>time-series</category><category>architecture</category><category>multi-tenant</category><content:encoded><![CDATA[<p>Every IoT platform reaches the same fork early: put sensor readings in a dedicated time-series database, or keep them in Postgres next to everything else. I keep choosing Postgres with TimescaleDB. This is the decision record, written the way I would write it for a team.</p>
+<h2 id="context">Context</h2>
+<p>Readings are only half of the data. The other half is what the readings mean: which site, which asset, which tenant, which unit, which alarm limits. Almost every useful question joins the two. <em>"Show the supply temperature for every air handler on floor 3 of this customer's buildings"</em> is a time-series query and a metadata query at the same time.</p>
+<h2 id="options">Options</h2>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Strength</th>
+<th>Cost</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dedicated time-series database</td>
+<td>Very high write rates, built-in downsampling</td>
+<td>A second database to run, secure and back up, and joins done in application code</td>
+</tr>
+<tr>
+<td>Plain Postgres tables</td>
+<td>One database, full SQL</td>
+<td>Large tables get slow and expensive to keep</td>
+</tr>
+<tr>
+<td>Postgres with TimescaleDB</td>
+<td>Time partitioning, compression and rollups inside Postgres</td>
+<td>You depend on the extension and its licence</td>
+</tr>
+</tbody>
+</table>
+<h2 id="decision">Decision</h2>
+<p>Postgres with TimescaleDB, because:</p>
+<ul>
+<li><strong>Joins stay in SQL.</strong> Readings and metadata sit in one database, so the question above is one query.</li>
+<li><strong>One security story.</strong> Row-level security can keep each tenant to its own rows for both readings and metadata. One set of roles, one audit trail.</li>
+<li><strong>One thing to operate.</strong> One backup, one restore drill, one monitoring setup, one set of skills on the team.</li>
+<li><strong>History stays affordable.</strong> Compression shrinks older data a great deal, and continuous aggregates keep hourly and daily rollups up to date without a batch job.</li>
+</ul>
+<h2 id="consequences">Consequences</h2>
+<ul>
+<li><strong>Plan the write path.</strong> One Postgres node has a ceiling. Batch inserts, keep indexes few and lean, and measure before you promise a number.</li>
+<li><strong>Chunk size and compression settings matter.</strong> Choose them from how the data is queried, not from defaults.</li>
+<li><strong>Changing old data costs more.</strong> Late or corrected readings that land in compressed chunks are slower to write. Decide how late is too late.</li>
+<li><strong>Check what your cloud offers.</strong> Not every managed Postgres ships the extension, and some ship only the Apache-licensed edition, which leaves out compression and continuous aggregates.</li>
+</ul>
+<h2 id="when-i-would-choose-otherwise">When I would choose otherwise</h2>
+<p>If the platform only ever needs metrics with labels, nobody joins them to business data, and the write rate is far beyond what a tuned Postgres node handles, a dedicated time-series database is the simpler answer. For platforms where the value is in the joins, Postgres wins.</p>]]></content:encoded></item>
 </channel></rss>
