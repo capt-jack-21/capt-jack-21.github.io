@@ -196,6 +196,89 @@ bool debounce(debounce_t *d, bool raw, uint8_t needed)
 <li>Was a value stale, or missing its unit?</li>
 <li>Does the evaluation set cover this kind of question?</li>
 </ol>]]></content:encoded></item>
+<item><title>Governing an operations agent: approvals, audit trail and least privilege</title><link>https://capt-jack-21.github.io/blog/posts/governing-an-operations-agent-approvals-audit-trail-and-least-privilege/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/governing-an-operations-agent-approvals-audit-trail-and-least-privilege/</guid><pubDate>Tue, 23 Sep 2025 09:00:00 +0530</pubDate><description>An agent that can read a building is a search tool. An agent that can change a setpoint is a colleague with a key. Here is how to give it the key without losing sleep.</description><category>Agentic AI</category><category>agents</category><category>governance</category><category>approvals</category><category>audit</category><category>least privilege</category><category>smart buildings</category><content:encoded><![CDATA[<p>Think of a new facilities technician on their first week. They can walk every floor and read every gauge. They can't open the plant room on their own, every job they do goes in the logbook, and anything unusual needs a supervisor to sign it off. Nobody thinks this is a lack of trust. It is just how you let someone useful near expensive equipment.</p>
+<p>An operations agent deserves exactly the same treatment.</p>
+<p><strong>Let the agent read almost anything, let it change a few things with a person's yes, and write every action down.</strong></p>
+<h2 id="sort-the-tools-into-three-piles">Sort the tools into three piles</h2>
+<p>Before you write a single prompt, list every tool the agent could have and put each one in a pile.</p>
+<table>
+<thead>
+<tr>
+<th>Pile</th>
+<th>Examples</th>
+<th>What the agent may do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Read</td>
+<td>Current values, trends, alarms, equipment lists, schedules</td>
+<td>Call it freely</td>
+</tr>
+<tr>
+<td>Change, with approval</td>
+<td>Change a setpoint, override a schedule, acknowledge an alarm</td>
+<td>Propose it, wait for a named person to approve</td>
+</tr>
+<tr>
+<td>Never</td>
+<td>Life safety systems, fire and smoke control, access control, firmware updates</td>
+<td>The tool does not exist for the agent</td>
+</tr>
+</tbody>
+</table>
+<p>The third pile matters most. "Never" should not be a sentence in the system prompt asking the model to be careful. It should be the absence of a tool. A model can't call what it was never given.</p>
+<h2 id="approvals-that-mean-something">Approvals that mean something</h2>
+<p>An approval is only useful if the person approving knows what they are saying yes to. So the agent should produce a proposal that a tired person can read in ten seconds:</p>
+<pre><code class="language-json">{
+  &quot;action&quot;: &quot;set_point&quot;,
+  &quot;target&quot;: &quot;AHU-2 supply air temperature setpoint&quot;,
+  &quot;from&quot;: 14.0,
+  &quot;to&quot;: 15.5,
+  &quot;unit&quot;: &quot;°C&quot;,
+  &quot;until&quot;: &quot;2025-09-23T18:00:00+05:30&quot;,
+  &quot;reason&quot;: &quot;Floor 4 has been below 21 °C since 09:10 with the AHU at minimum load.&quot;
+}
+</code></pre>
+<p>Three things make this work.</p>
+<ul>
+<li><strong>The current value is in the proposal.</strong> People approve changes, not absolute numbers.</li>
+<li><strong>Every override has an end time.</strong> An agent's change that quietly lasts forever is how a building ends up running a temporary fix for a year.</li>
+<li><strong>The tool checks the request again when it runs.</strong> If the setpoint moved since the proposal was made, or the new value is outside the allowed range for that point, the tool refuses. The approval was for a specific change, not a blank cheque.</li>
+</ul>
+<h2 id="least-privilege-in-practice">Least privilege, in practice</h2>
+<p>The model never holds credentials. Each tool runs with its own service identity, and that identity can do exactly what the tool needs and nothing more.</p>
+<ul>
+<li>The read tools use a read-only database role that sees a small set of views.</li>
+<li>The setpoint tool can write to a list of points, and each point has a minimum and maximum written next to it.</li>
+<li>Each site or customer gets its own scope, so a prompt about one building can never touch another.</li>
+</ul>
+<p>If someone manages to talk the model into trying something odd, the worst it can do is what its tools allow. That is the whole point.</p>
+<h2 id="an-audit-trail-people-will-actually-read">An audit trail people will actually read</h2>
+<p>Write one row for every tool call that changes something, and for every proposal, approved or not.</p>
+<pre><code class="language-sql">CREATE TABLE agent_audit (
+  id           bigserial PRIMARY KEY,
+  at           timestamptz NOT NULL DEFAULT now(),
+  conversation text        NOT NULL,
+  tool         text        NOT NULL,
+  request      jsonb       NOT NULL,
+  approved_by  text,
+  approved_at  timestamptz,
+  result       text        NOT NULL,   -- proposed, done, refused, expired
+  detail       jsonb
+);
+</code></pre>
+<p>Two habits make the log worth having. Keep the agent's stated reason next to the action, because "why did it do that?" is always the first question. And make the log something the agent can't write to except through the tools, so the record can't be edited after the fact.</p>
+<h2 id="start-small-and-widen-it">Start small and widen it</h2>
+<p>On day one, every change goes through approval, even the boring ones. After a few weeks you will see which proposals people approve every single time without a second look. Those are the candidates for running on their own, with tight limits and the same audit row. Widen one kind of action at a time, and only because the log shows it is safe, not because it feels safe.</p>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>Decide what the agent can never do first, and make that true by leaving the tool out, not by asking nicely in the prompt.</li>
+<li>A good proposal shows the old value, the new value, the reason and when it ends. If it doesn't fit on a phone screen, it is too long.</li>
+<li>The tool should check the request again at the moment it runs. Approvals go stale quickly.</li>
+<li>Give each tool its own narrow credentials. The model should never see a password or a key.</li>
+<li>Log every proposal and every action with the reason attached. You will be glad of it the first time something odd happens at 3 am.</li>
+</ul>]]></content:encoded></item>
 <item><title>Decision record: keeping time-series in Postgres with TimescaleDB</title><link>https://capt-jack-21.github.io/blog/posts/decision-time-series-in-postgres-with-timescaledb/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/decision-time-series-in-postgres-with-timescaledb/</guid><pubDate>Wed, 18 Jun 2025 09:00:00 +0530</pubDate><description>Why I keep sensor history in the same Postgres database as everything else, using TimescaleDB, and when I would choose a separate time-series database instead.</description><category>Software Architecture</category><category>TimescaleDB</category><category>PostgreSQL</category><category>time-series</category><category>architecture</category><category>multi-tenant</category><content:encoded><![CDATA[<p>Every IoT platform reaches the same fork early: put sensor readings in a dedicated time-series database, or keep them in Postgres next to everything else. I keep choosing Postgres with TimescaleDB. This is the decision record, written the way I would write it for a team.</p>
 <h2 id="context">Context</h2>
 <p>Readings are only half of the data. The other half is what the readings mean: which site, which asset, which tenant, which unit, which alarm limits. Almost every useful question joins the two. <em>"Show the supply temperature for every air handler on floor 3 of this customer's buildings"</em> is a time-series query and a metadata query at the same time.</p>
@@ -267,6 +350,96 @@ COMMENT ON VIEW agent.point_hourly IS
 </ul>
 <h2 id="what-you-give-up">What you give up</h2>
 <p>Some questions will not fit the views. That is fine: the agent should say it cannot answer, and the question goes on the list for the next view. A growing list of unanswered questions is a better design input than an agent that guesses.</p>]]></content:encoded></item>
+<item><title>Late data and continuous aggregates in TimescaleDB</title><link>https://capt-jack-21.github.io/blog/posts/late-data-and-continuous-aggregates-in-timescaledb/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/late-data-and-continuous-aggregates-in-timescaledb/</guid><pubDate>Tue, 19 Nov 2024 09:00:00 +0530</pubDate><description>Your hourly rollup said one thing yesterday and the raw data says another today. Usually it is late data landing outside the refresh window. Here is how to measure it and size the window properly.</description><category>Software Architecture</category><category>TimescaleDB</category><category>continuous aggregates</category><category>late data</category><category>PostgreSQL</category><category>time-series</category><content:encoded><![CDATA[<p>Think of a shop that closes its books every evening. A delivery note for Monday turns up on Thursday. If the shop never reopens Monday's books, Monday's total is wrong forever, and nobody will know unless they add up the receipts by hand.</p>
+<p>Continuous aggregates in TimescaleDB work the same way. A policy refreshes a window of time on a schedule. Data that arrives late and lands outside that window doesn't make it into the rollup until something refreshes that range again.</p>
+<p><strong>Measure how late your data really arrives, then make the refresh window cover it.</strong></p>
+<h2 id="how-the-refresh-window-works">How the refresh window works</h2>
+<pre><code class="language-sql">CREATE MATERIALIZED VIEW readings_hourly
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', time) AS bucket,
+       point_id,
+       avg(value) AS avg_value,
+       min(value) AS min_value,
+       max(value) AS max_value,
+       count(*)   AS samples
+FROM readings
+GROUP BY bucket, point_id;
+
+SELECT add_continuous_aggregate_policy('readings_hourly',
+  start_offset      =&gt; INTERVAL '2 days',
+  end_offset        =&gt; INTERVAL '1 hour',
+  schedule_interval =&gt; INTERVAL '30 minutes');
+</code></pre>
+<p>Every 30 minutes, the policy refreshes the range from two days ago up to one hour ago. A reading that arrives three days late changes the raw table, and TimescaleDB notes that the range has changed, but this policy never looks that far back. The hourly view keeps the old numbers.</p>
+<h2 id="where-late-data-comes-from">Where late data comes from</h2>
+<p>In IoT it is normal, not rare.</p>
+<ul>
+<li>A gateway loses its internet link for a weekend and uploads everything on Monday.</li>
+<li>A device buffers to flash and drains the buffer slowly after it reconnects.</li>
+<li>Someone backfills a month of history for a newly connected site.</li>
+<li>A device's clock was wrong and gets corrected.</li>
+</ul>
+<h2 id="step-1-measure-it">Step 1: measure it</h2>
+<p>You can only measure lateness if you store when each row arrived as well as when it was measured. Add a column if you don't have one:</p>
+<pre><code class="language-sql">ALTER TABLE readings ADD COLUMN ingested_at timestamptz NOT NULL DEFAULT now();
+</code></pre>
+<p>After a week, look at the gap:</p>
+<pre><code class="language-sql">SELECT percentile_cont(ARRAY[0.5, 0.99, 0.999])
+         WITHIN GROUP (ORDER BY ingested_at - time) AS lateness
+FROM readings
+WHERE ingested_at &gt; now() - INTERVAL '7 days';
+</code></pre>
+<p>The median tells you about normal network delay. The 99.9th percentile tells you about the outages. That last number is the one that should size your window.</p>
+<h2 id="step-2-size-the-window">Step 2: size the window</h2>
+<table>
+<thead>
+<tr>
+<th>What you found</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Almost everything arrives within an hour</td>
+<td>Keep a short <code>start_offset</code>, a day or two, and refresh often</td>
+</tr>
+<tr>
+<td>Outages of a few days are normal</td>
+<td>Set <code>start_offset</code> past your worst normal outage, for example 7 days</td>
+</tr>
+<tr>
+<td>Occasional backfills months back</td>
+<td>Don't stretch the policy for them. Refresh that range by hand after the backfill</td>
+</tr>
+</tbody>
+</table>
+<p>A wider window costs more work on every run, so don't set it to a year just to be safe. Cover the normal case with the policy and handle the rare case on purpose.</p>
+<h2 id="step-3-refresh-by-hand-after-a-backfill">Step 3: refresh by hand after a backfill</h2>
+<pre><code class="language-sql">CALL refresh_continuous_aggregate('readings_hourly',
+  '2024-10-01 00:00+05:30', '2024-11-01 00:00+05:30');
+</code></pre>
+<p>Make this part of your backfill script, not something a person has to remember. A second policy that runs nightly over a wider range, say 30 days, is another option if late data is common but not urgent.</p>
+<h2 id="a-note-on-real-time-aggregates">A note on real-time aggregates</h2>
+<p>With real-time aggregation turned on (<code>materialized_only = false</code>), a query against the view also reads raw rows newer than what has been materialized. That helps with the most recent hour. It does nothing for late data in older buckets, which is the problem here. Recent versions of TimescaleDB turn real-time aggregation off by default, so check which one you have before you rely on it.</p>
+<h2 id="check-that-it-worked">Check that it worked</h2>
+<p>Pick an hour you know had late data and compare the rollup with the raw table:</p>
+<pre><code class="language-sql">SELECT h.samples AS in_rollup, count(r.*) AS in_raw
+FROM readings_hourly h
+JOIN readings r
+  ON r.point_id = h.point_id
+ AND r.time &gt;= h.bucket AND r.time &lt; h.bucket + INTERVAL '1 hour'
+WHERE h.point_id = 1234 AND h.bucket = '2024-11-11 10:00+05:30'
+GROUP BY h.samples;
+</code></pre>
+<p>If the two counts differ, that bucket hasn't been refreshed since the late rows arrived.</p>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>Store when each row arrived, not just when it was measured. Without it you are guessing about lateness.</li>
+<li>Size <code>start_offset</code> from your real outages, not from a round number that felt safe.</li>
+<li>Backfills should refresh their own range as the last step of the job.</li>
+<li>Real-time aggregation helps with the newest data, not with late data in old buckets.</li>
+<li>Keep a sample count in the rollup. It is the quickest way to spot a bucket that is missing rows.</li>
+</ul>]]></content:encoded></item>
 <item><title>TimescaleDB compression: choosing the segment and order columns</title><link>https://capt-jack-21.github.io/blog/posts/timescaledb-compression-choosing-segment-and-order-columns/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/timescaledb-compression-choosing-segment-and-order-columns/</guid><pubDate>Tue, 10 Sep 2024 09:00:00 +0530</pubDate><description>Compression is where TimescaleDB saves the most storage, and two settings decide how well it works. Here is how to pick them for sensor data, and how to check you picked well.</description><category>Software Architecture</category><category>TimescaleDB</category><category>PostgreSQL</category><category>compression</category><category>time-series</category><category>cost</category><content:encoded><![CDATA[<p>Sensor data piles up. A platform that keeps years of readings spends most of its database bill on rows nobody has looked at since last month. TimescaleDB's compression turns those old rows into compact, column-by-column batches, and queries can still read them with plain SQL.</p>
 <p>How well it works comes down to two settings: <strong>what you segment by</strong> and <strong>what you order by</strong>. Get them right and old data becomes small and still fast to query. Get them wrong and you save little, or make your common queries slower.</p>
 <h2 id="how-compression-lays-out-the-data">How compression lays out the data</h2>
@@ -766,6 +939,57 @@ uint32_t next_boot_number(void)
 <li><strong>An erase resets the counter.</strong> The fallback above wipes NVS, and so does a full flash erase when you reflash. The counter drops back to 1, and the platform sees a boot number going backwards. Decide what that means on the platform side: I treat it as the start of a new life for the device, and log it, rather than throwing its messages away as stale.</li>
 </ul>
 <p>For what the platform does with these two numbers, see <a href="../out-of-order-events-and-the-digital-twin/">Out-of-order events quietly corrupt your digital twin</a>.</p>]]></content:encoded></item>
+<item><title>Desired versus reported: device twins and shadows explained</title><link>https://capt-jack-21.github.io/blog/posts/desired-versus-reported-device-twins-and-shadows-explained/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/desired-versus-reported-device-twins-and-shadows-explained/</guid><pubDate>Wed, 14 Jun 2023 09:00:00 +0530</pubDate><description>AWS calls it a shadow and Azure calls it a twin, but the idea is the same: one document that holds what you want the device to be and what it says it is. Most bugs come from mixing the two up.</description><category>IIoT</category><category>device twin</category><category>device shadow</category><category>AWS IoT Core</category><category>Azure IoT Hub</category><category>configuration</category><category>MQTT</category><content:encoded><![CDATA[<p>Picture a hotel room thermostat and the front desk. A guest rings down and asks for 22 degrees. The desk writes "22" on a card for that room. Later, someone walks past and notes that the thermostat actually shows 24. Now the desk has two numbers for the same room: what was asked for, and what is really there. Until those two match, there is work to do.</p>
+<p>That card is a device twin. AWS IoT calls it a shadow, Azure IoT Hub calls it a twin, and both keep the same two sections.</p>
+<p><strong>Desired is what the cloud wants. Reported is what the device says is true. Never write one in the other's place.</strong></p>
+<h2 id="what-the-document-looks-like">What the document looks like</h2>
+<p>An AWS IoT shadow, trimmed down:</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: {
+    &quot;desired&quot;:  { &quot;sampleIntervalSec&quot;: 60, &quot;ledMode&quot;: &quot;off&quot; },
+    &quot;reported&quot;: { &quot;sampleIntervalSec&quot;: 300, &quot;ledMode&quot;: &quot;off&quot;, &quot;firmware&quot;: &quot;1.4.2&quot; },
+    &quot;delta&quot;:    { &quot;sampleIntervalSec&quot;: 60 }
+  },
+  &quot;version&quot;: 42
+}
+</code></pre>
+<p>The service works out the <strong>delta</strong> for you: every desired value that doesn't match the reported one. In this example the device still samples every five minutes, and the cloud wants every minute. The device only needs to care about the delta.</p>
+<p>Azure's twin has the same shape, with <code>properties.desired</code> and <code>properties.reported</code>, a <code>$version</code> on each, and a separate <code>tags</code> section that only the back end sees. Tags are handy for things like which site a device belongs to, because the device can't change them.</p>
+<h2 id="the-flow-that-works">The flow that works</h2>
+<ol>
+<li><strong>The back end writes desired.</strong> It never writes reported. If your back end ever writes a reported value, you have lost the one place that tells you the truth.</li>
+<li><strong>The device hears about the change.</strong> On AWS it subscribes to <code>$aws/things/&lt;thing&gt;/shadow/update/delta</code>. On Azure it gets a desired properties update.</li>
+<li><strong>The device applies the change</strong>, if it can.</li>
+<li><strong>The device reports what it actually did.</strong> Not what it was asked. If it can only sample every 120 seconds, it reports 120, and the delta stays visible for someone to look at.</li>
+<li><strong>The delta disappears</strong> once reported catches up.</li>
+</ol>
+<h2 id="the-reconnect-rule">The reconnect rule</h2>
+<p>This is the part people miss. A device that was offline when desired changed will not get that delta message later. MQTT does not hold it for you in a way you should rely on. So every device, every time it connects:</p>
+<ul>
+<li>asks for the whole document (on AWS, publish to <code>$aws/things/&lt;thing&gt;/shadow/get</code> and listen on <code>.../get/accepted</code>; on Azure, get the twin),</li>
+<li>applies anything in desired that differs from its own state,</li>
+<li>reports its real state.</li>
+</ul>
+<p>Treat the delta message as a nudge to do this now, not as the only way changes arrive. A device that does a full sync on every connect never drifts for long.</p>
+<h2 id="versions-stop-two-writers-fighting">Versions stop two writers fighting</h2>
+<p>Each document carries a version number that goes up on every change. When you write, you can send the version you last read. If someone else wrote in between, the service rejects your update and you read again. Use this whenever two things can change desired, for example a dashboard and an automation rule. Without it, the last writer wins and nobody notices.</p>
+<h2 id="what-does-not-belong-in-a-twin">What does not belong in a twin</h2>
+<p>A twin is for <strong>state that changes rarely and that you want to converge</strong>: settings, firmware version, mode, a few health flags.</p>
+<ul>
+<li><strong>Not telemetry.</strong> A temperature every ten seconds goes in normal messages to your data pipeline. Writing it to the twin costs more, hits size limits and buries the settings in noise.</li>
+<li><strong>Not commands.</strong> "Reboot now" is something to do once, not a state to keep. Put it in desired and the device may reboot again on every reconnect. Use a direct method on Azure or a job or plain topic on AWS.</li>
+<li><strong>Not secrets.</strong> Anyone who can read the twin can read it.</li>
+</ul>
+<h2 id="clearing-a-value">Clearing a value</h2>
+<p>To remove a desired key, set it to <code>null</code>. Deleting it from your own copy of the JSON and writing the rest does not remove it. This catches people out when they try to "reset" a device's config and nothing changes.</p>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>Desired belongs to the cloud and reported belongs to the device. Keep it that way and the twin will always tell you the truth.</li>
+<li>Report what the device actually did, not what it was asked to do. A delta that won't go away is useful information.</li>
+<li>Sync the whole document every time the device connects. Don't trust that you will see every delta message.</li>
+<li>Use the version number whenever more than one thing can write desired.</li>
+<li>Keep telemetry, one-off commands and secrets out of the twin. It is for settings and slow-moving state.</li>
+</ul>]]></content:encoded></item>
 <item><title>AWS IoT Core provisioning, part 2: fleet provisioning by claim</title><link>https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-2-fleet-provisioning-by-claim/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-2-fleet-provisioning-by-claim/</guid><pubDate>Tue, 09 May 2023 09:00:00 +0530</pubDate><description>Every device ships with the same claim certificate and swaps it for its own identity on first boot. Here is the whole flow, the AWS pieces it needs, and how to stop one leaked claim from becoming a fleet of fake devices.</description><category>IIoT</category><category>AWS IoT Core</category><category>fleet provisioning</category><category>provisioning templates</category><category>Lambda</category><category>X.509</category><category>security</category><content:encoded><![CDATA[<p>In <a href="../aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity/">part 1</a> I mapped out the six ways a device can get its identity in AWS IoT Core. This part goes through the one I reach for when the factory cannot give every device its own certificate: <strong>fleet provisioning by claim</strong>.</p>
 <p>The idea is simple. Every device ships with the same <em>claim</em> certificate. That certificate can do almost nothing, except ask AWS IoT for a real identity. On first boot, the device uses it once, gets its own certificate, and never uses the claim again.</p>
 <h2 id="the-pieces-on-the-aws-side">The pieces on the AWS side</h2>

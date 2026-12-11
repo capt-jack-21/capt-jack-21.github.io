@@ -233,6 +233,57 @@ export async function shutdown() {
 <li>Is anything on a command topic retained?</li>
 </ol>
 <p>Most "the dashboard is lying" problems with MQTT come down to one of these four.</p>]]></content:encoded></item>
+<item><title>Desired versus reported: device twins and shadows explained</title><link>https://capt-jack-21.github.io/blog/posts/desired-versus-reported-device-twins-and-shadows-explained/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/desired-versus-reported-device-twins-and-shadows-explained/</guid><pubDate>Wed, 14 Jun 2023 09:00:00 +0530</pubDate><description>AWS calls it a shadow and Azure calls it a twin, but the idea is the same: one document that holds what you want the device to be and what it says it is. Most bugs come from mixing the two up.</description><category>IIoT</category><category>device twin</category><category>device shadow</category><category>AWS IoT Core</category><category>Azure IoT Hub</category><category>configuration</category><category>MQTT</category><content:encoded><![CDATA[<p>Picture a hotel room thermostat and the front desk. A guest rings down and asks for 22 degrees. The desk writes "22" on a card for that room. Later, someone walks past and notes that the thermostat actually shows 24. Now the desk has two numbers for the same room: what was asked for, and what is really there. Until those two match, there is work to do.</p>
+<p>That card is a device twin. AWS IoT calls it a shadow, Azure IoT Hub calls it a twin, and both keep the same two sections.</p>
+<p><strong>Desired is what the cloud wants. Reported is what the device says is true. Never write one in the other's place.</strong></p>
+<h2 id="what-the-document-looks-like">What the document looks like</h2>
+<p>An AWS IoT shadow, trimmed down:</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: {
+    &quot;desired&quot;:  { &quot;sampleIntervalSec&quot;: 60, &quot;ledMode&quot;: &quot;off&quot; },
+    &quot;reported&quot;: { &quot;sampleIntervalSec&quot;: 300, &quot;ledMode&quot;: &quot;off&quot;, &quot;firmware&quot;: &quot;1.4.2&quot; },
+    &quot;delta&quot;:    { &quot;sampleIntervalSec&quot;: 60 }
+  },
+  &quot;version&quot;: 42
+}
+</code></pre>
+<p>The service works out the <strong>delta</strong> for you: every desired value that doesn't match the reported one. In this example the device still samples every five minutes, and the cloud wants every minute. The device only needs to care about the delta.</p>
+<p>Azure's twin has the same shape, with <code>properties.desired</code> and <code>properties.reported</code>, a <code>$version</code> on each, and a separate <code>tags</code> section that only the back end sees. Tags are handy for things like which site a device belongs to, because the device can't change them.</p>
+<h2 id="the-flow-that-works">The flow that works</h2>
+<ol>
+<li><strong>The back end writes desired.</strong> It never writes reported. If your back end ever writes a reported value, you have lost the one place that tells you the truth.</li>
+<li><strong>The device hears about the change.</strong> On AWS it subscribes to <code>$aws/things/&lt;thing&gt;/shadow/update/delta</code>. On Azure it gets a desired properties update.</li>
+<li><strong>The device applies the change</strong>, if it can.</li>
+<li><strong>The device reports what it actually did.</strong> Not what it was asked. If it can only sample every 120 seconds, it reports 120, and the delta stays visible for someone to look at.</li>
+<li><strong>The delta disappears</strong> once reported catches up.</li>
+</ol>
+<h2 id="the-reconnect-rule">The reconnect rule</h2>
+<p>This is the part people miss. A device that was offline when desired changed will not get that delta message later. MQTT does not hold it for you in a way you should rely on. So every device, every time it connects:</p>
+<ul>
+<li>asks for the whole document (on AWS, publish to <code>$aws/things/&lt;thing&gt;/shadow/get</code> and listen on <code>.../get/accepted</code>; on Azure, get the twin),</li>
+<li>applies anything in desired that differs from its own state,</li>
+<li>reports its real state.</li>
+</ul>
+<p>Treat the delta message as a nudge to do this now, not as the only way changes arrive. A device that does a full sync on every connect never drifts for long.</p>
+<h2 id="versions-stop-two-writers-fighting">Versions stop two writers fighting</h2>
+<p>Each document carries a version number that goes up on every change. When you write, you can send the version you last read. If someone else wrote in between, the service rejects your update and you read again. Use this whenever two things can change desired, for example a dashboard and an automation rule. Without it, the last writer wins and nobody notices.</p>
+<h2 id="what-does-not-belong-in-a-twin">What does not belong in a twin</h2>
+<p>A twin is for <strong>state that changes rarely and that you want to converge</strong>: settings, firmware version, mode, a few health flags.</p>
+<ul>
+<li><strong>Not telemetry.</strong> A temperature every ten seconds goes in normal messages to your data pipeline. Writing it to the twin costs more, hits size limits and buries the settings in noise.</li>
+<li><strong>Not commands.</strong> "Reboot now" is something to do once, not a state to keep. Put it in desired and the device may reboot again on every reconnect. Use a direct method on Azure or a job or plain topic on AWS.</li>
+<li><strong>Not secrets.</strong> Anyone who can read the twin can read it.</li>
+</ul>
+<h2 id="clearing-a-value">Clearing a value</h2>
+<p>To remove a desired key, set it to <code>null</code>. Deleting it from your own copy of the JSON and writing the rest does not remove it. This catches people out when they try to "reset" a device's config and nothing changes.</p>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>Desired belongs to the cloud and reported belongs to the device. Keep it that way and the twin will always tell you the truth.</li>
+<li>Report what the device actually did, not what it was asked to do. A delta that won't go away is useful information.</li>
+<li>Sync the whole document every time the device connects. Don't trust that you will see every delta message.</li>
+<li>Use the version number whenever more than one thing can write desired.</li>
+<li>Keep telemetry, one-off commands and secrets out of the twin. It is for settings and slow-moving state.</li>
+</ul>]]></content:encoded></item>
 <item><title>AWS IoT Core provisioning, part 2: fleet provisioning by claim</title><link>https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-2-fleet-provisioning-by-claim/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/aws-iot-core-provisioning-part-2-fleet-provisioning-by-claim/</guid><pubDate>Tue, 09 May 2023 09:00:00 +0530</pubDate><description>Every device ships with the same claim certificate and swaps it for its own identity on first boot. Here is the whole flow, the AWS pieces it needs, and how to stop one leaked claim from becoming a fleet of fake devices.</description><category>IIoT</category><category>AWS IoT Core</category><category>fleet provisioning</category><category>provisioning templates</category><category>Lambda</category><category>X.509</category><category>security</category><content:encoded><![CDATA[<p>In <a href="../aws-iot-core-provisioning-part-1-how-a-device-gets-its-identity/">part 1</a> I mapped out the six ways a device can get its identity in AWS IoT Core. This part goes through the one I reach for when the factory cannot give every device its own certificate: <strong>fleet provisioning by claim</strong>.</p>
 <p>The idea is simple. Every device ships with the same <em>claim</em> certificate. That certificate can do almost nothing, except ask AWS IoT for a real identity. On first boot, the device uses it once, gets its own certificate, and never uses the claim again.</p>
 <h2 id="the-pieces-on-the-aws-side">The pieces on the AWS side</h2>

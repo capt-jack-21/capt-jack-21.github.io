@@ -48,6 +48,96 @@
 </ul>
 <h2 id="when-i-would-choose-otherwise">When I would choose otherwise</h2>
 <p>If the platform only ever needs metrics with labels, nobody joins them to business data, and the write rate is far beyond what a tuned Postgres node handles, a dedicated time-series database is the simpler answer. For platforms where the value is in the joins, Postgres wins.</p>]]></content:encoded></item>
+<item><title>Late data and continuous aggregates in TimescaleDB</title><link>https://capt-jack-21.github.io/blog/posts/late-data-and-continuous-aggregates-in-timescaledb/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/late-data-and-continuous-aggregates-in-timescaledb/</guid><pubDate>Tue, 19 Nov 2024 09:00:00 +0530</pubDate><description>Your hourly rollup said one thing yesterday and the raw data says another today. Usually it is late data landing outside the refresh window. Here is how to measure it and size the window properly.</description><category>Software Architecture</category><category>TimescaleDB</category><category>continuous aggregates</category><category>late data</category><category>PostgreSQL</category><category>time-series</category><content:encoded><![CDATA[<p>Think of a shop that closes its books every evening. A delivery note for Monday turns up on Thursday. If the shop never reopens Monday's books, Monday's total is wrong forever, and nobody will know unless they add up the receipts by hand.</p>
+<p>Continuous aggregates in TimescaleDB work the same way. A policy refreshes a window of time on a schedule. Data that arrives late and lands outside that window doesn't make it into the rollup until something refreshes that range again.</p>
+<p><strong>Measure how late your data really arrives, then make the refresh window cover it.</strong></p>
+<h2 id="how-the-refresh-window-works">How the refresh window works</h2>
+<pre><code class="language-sql">CREATE MATERIALIZED VIEW readings_hourly
+WITH (timescaledb.continuous) AS
+SELECT time_bucket('1 hour', time) AS bucket,
+       point_id,
+       avg(value) AS avg_value,
+       min(value) AS min_value,
+       max(value) AS max_value,
+       count(*)   AS samples
+FROM readings
+GROUP BY bucket, point_id;
+
+SELECT add_continuous_aggregate_policy('readings_hourly',
+  start_offset      =&gt; INTERVAL '2 days',
+  end_offset        =&gt; INTERVAL '1 hour',
+  schedule_interval =&gt; INTERVAL '30 minutes');
+</code></pre>
+<p>Every 30 minutes, the policy refreshes the range from two days ago up to one hour ago. A reading that arrives three days late changes the raw table, and TimescaleDB notes that the range has changed, but this policy never looks that far back. The hourly view keeps the old numbers.</p>
+<h2 id="where-late-data-comes-from">Where late data comes from</h2>
+<p>In IoT it is normal, not rare.</p>
+<ul>
+<li>A gateway loses its internet link for a weekend and uploads everything on Monday.</li>
+<li>A device buffers to flash and drains the buffer slowly after it reconnects.</li>
+<li>Someone backfills a month of history for a newly connected site.</li>
+<li>A device's clock was wrong and gets corrected.</li>
+</ul>
+<h2 id="step-1-measure-it">Step 1: measure it</h2>
+<p>You can only measure lateness if you store when each row arrived as well as when it was measured. Add a column if you don't have one:</p>
+<pre><code class="language-sql">ALTER TABLE readings ADD COLUMN ingested_at timestamptz NOT NULL DEFAULT now();
+</code></pre>
+<p>After a week, look at the gap:</p>
+<pre><code class="language-sql">SELECT percentile_cont(ARRAY[0.5, 0.99, 0.999])
+         WITHIN GROUP (ORDER BY ingested_at - time) AS lateness
+FROM readings
+WHERE ingested_at &gt; now() - INTERVAL '7 days';
+</code></pre>
+<p>The median tells you about normal network delay. The 99.9th percentile tells you about the outages. That last number is the one that should size your window.</p>
+<h2 id="step-2-size-the-window">Step 2: size the window</h2>
+<table>
+<thead>
+<tr>
+<th>What you found</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Almost everything arrives within an hour</td>
+<td>Keep a short <code>start_offset</code>, a day or two, and refresh often</td>
+</tr>
+<tr>
+<td>Outages of a few days are normal</td>
+<td>Set <code>start_offset</code> past your worst normal outage, for example 7 days</td>
+</tr>
+<tr>
+<td>Occasional backfills months back</td>
+<td>Don't stretch the policy for them. Refresh that range by hand after the backfill</td>
+</tr>
+</tbody>
+</table>
+<p>A wider window costs more work on every run, so don't set it to a year just to be safe. Cover the normal case with the policy and handle the rare case on purpose.</p>
+<h2 id="step-3-refresh-by-hand-after-a-backfill">Step 3: refresh by hand after a backfill</h2>
+<pre><code class="language-sql">CALL refresh_continuous_aggregate('readings_hourly',
+  '2024-10-01 00:00+05:30', '2024-11-01 00:00+05:30');
+</code></pre>
+<p>Make this part of your backfill script, not something a person has to remember. A second policy that runs nightly over a wider range, say 30 days, is another option if late data is common but not urgent.</p>
+<h2 id="a-note-on-real-time-aggregates">A note on real-time aggregates</h2>
+<p>With real-time aggregation turned on (<code>materialized_only = false</code>), a query against the view also reads raw rows newer than what has been materialized. That helps with the most recent hour. It does nothing for late data in older buckets, which is the problem here. Recent versions of TimescaleDB turn real-time aggregation off by default, so check which one you have before you rely on it.</p>
+<h2 id="check-that-it-worked">Check that it worked</h2>
+<p>Pick an hour you know had late data and compare the rollup with the raw table:</p>
+<pre><code class="language-sql">SELECT h.samples AS in_rollup, count(r.*) AS in_raw
+FROM readings_hourly h
+JOIN readings r
+  ON r.point_id = h.point_id
+ AND r.time &gt;= h.bucket AND r.time &lt; h.bucket + INTERVAL '1 hour'
+WHERE h.point_id = 1234 AND h.bucket = '2024-11-11 10:00+05:30'
+GROUP BY h.samples;
+</code></pre>
+<p>If the two counts differ, that bucket hasn't been refreshed since the late rows arrived.</p>
+<h2 id="things-to-remember">Things to remember</h2>
+<ul>
+<li>Store when each row arrived, not just when it was measured. Without it you are guessing about lateness.</li>
+<li>Size <code>start_offset</code> from your real outages, not from a round number that felt safe.</li>
+<li>Backfills should refresh their own range as the last step of the job.</li>
+<li>Real-time aggregation helps with the newest data, not with late data in old buckets.</li>
+<li>Keep a sample count in the rollup. It is the quickest way to spot a bucket that is missing rows.</li>
+</ul>]]></content:encoded></item>
 <item><title>TimescaleDB compression: choosing the segment and order columns</title><link>https://capt-jack-21.github.io/blog/posts/timescaledb-compression-choosing-segment-and-order-columns/</link><guid isPermaLink="true">https://capt-jack-21.github.io/blog/posts/timescaledb-compression-choosing-segment-and-order-columns/</guid><pubDate>Tue, 10 Sep 2024 09:00:00 +0530</pubDate><description>Compression is where TimescaleDB saves the most storage, and two settings decide how well it works. Here is how to pick them for sensor data, and how to check you picked well.</description><category>Software Architecture</category><category>TimescaleDB</category><category>PostgreSQL</category><category>compression</category><category>time-series</category><category>cost</category><content:encoded><![CDATA[<p>Sensor data piles up. A platform that keeps years of readings spends most of its database bill on rows nobody has looked at since last month. TimescaleDB's compression turns those old rows into compact, column-by-column batches, and queries can still read them with plain SQL.</p>
 <p>How well it works comes down to two settings: <strong>what you segment by</strong> and <strong>what you order by</strong>. Get them right and old data becomes small and still fast to query. Get them wrong and you save little, or make your common queries slower.</p>
 <h2 id="how-compression-lays-out-the-data">How compression lays out the data</h2>

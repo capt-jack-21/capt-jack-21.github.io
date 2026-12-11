@@ -40,6 +40,16 @@
   "placeholder": false
  },
  {
+  "slug": "governing-an-operations-agent-approvals-audit-trail-and-least-privilege",
+  "title": "Governing an operations agent: approvals, audit trail and least privilege",
+  "theme": "ai",
+  "themeName": "Agentic AI",
+  "color": "#ffd400",
+  "type": "Opinion",
+  "mins": 4,
+  "placeholder": false
+ },
+ {
   "slug": "decision-time-series-in-postgres-with-timescaledb",
   "title": "Decision record: keeping time-series in Postgres with TimescaleDB",
   "theme": "arch",
@@ -57,6 +67,16 @@
   "color": "#ffd400",
   "type": "Decision record",
   "mins": 2,
+  "placeholder": false
+ },
+ {
+  "slug": "late-data-and-continuous-aggregates-in-timescaledb",
+  "title": "Late data and continuous aggregates in TimescaleDB",
+  "theme": "arch",
+  "themeName": "Software Architecture",
+  "color": "#ffd400",
+  "type": "Problem solved",
+  "mins": 4,
   "placeholder": false
  },
  {
@@ -147,6 +167,16 @@
   "color": "#ffd400",
   "type": "Lab notes",
   "mins": 2,
+  "placeholder": false
+ },
+ {
+  "slug": "desired-versus-reported-device-twins-and-shadows-explained",
+  "title": "Desired versus reported: device twins and shadows explained",
+  "theme": "iiot",
+  "themeName": "IIoT",
+  "color": "#ffd400",
+  "type": "Teardown",
+  "mins": 4,
   "placeholder": false
  },
  {
