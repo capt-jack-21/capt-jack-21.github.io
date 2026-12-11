@@ -2,7 +2,7 @@
 title: MQTT retained messages and last will: make your dashboard tell the truth
 theme: iiot
 type: problem
-date: 2026-12-12
+date: 2023-09-14
 summary: Two MQTT flags decide whether a dashboard shows a real value, an old value or nothing at all. Here is how retained messages and the last will work, where they bite, and the settings I use.
 tags: MQTT, MQTT 5, EMQX, Mosquitto, HiveMQ, device status
 ---
